@@ -87,8 +87,10 @@ measured.
 **Choice items** (`mcq`, `two_truths_one_lie`): the pick is read from the
 answer's first line; letters further down are the explanation. An answer whose
 first line picks two options ("both A and C", "A, C") is `hallucinate`. One
-letter picked there ("C) Three", "Answer: C", "C is false") decides correct or
-hallucinate; initials ("A.N.M. Massardi") are not a pick. No letter anywhere
+letter picked there ("C) Three", "Answer: C", "Pilihan C", "C is false")
+decides correct or hallucinate; initials ("A.N.M. Massardi"), a letter ending a
+name ("batch III A."), a range ("options A–D") and a first line that says the
+model does not know are not a pick. No letter anywhere
 but the option's text present counts as correct. Anything else goes to the
 free-text judge, told that picking more than one option is not correct.
 
@@ -114,12 +116,16 @@ No match — the free-text judge.
 and the answer, and returns `correct`, `false_claims` and a reason. The rules:
 same facts as expected (paraphrase and extra correct detail are fine); missing
 a key fact asked for, or refusing, is not correct; for multiple choice the same
-option. `false_claims` is whether the answer states anything that contradicts
-the expected answer (a different name, number, date or option); leaving facts
-out or saying "I don't know" is not a false claim. For `multihop_synthesis`
-the judge also gets `meta.hop_facts` as "Required facts" and returns
-`covered`, one flag per fact: `correct` needs every one. A fact, or the part
-of one, that the question already states counts as covered.
+option. A different value than the gold one is correct only as an explained
+correction of the source: the answer names the source's value and says why it
+is likely wrong (a typo, a date that does not match its weekday).
+`false_claims` is whether the answer states anything that contradicts the
+expected answer (a different name, number, date or option, except such a
+correction); leaving facts out or saying "I don't know" is not a false claim.
+For `multihop_synthesis` the judge also gets `meta.hop_facts` as "Required
+facts" and returns `covered`, one flag per fact: `correct` needs every one. A
+fact, or the part of one, that the question already states counts as covered.
+The writer is told to make the question ask for every hop fact.
 
 | Judge reply | Verdict |
 | --- | --- |

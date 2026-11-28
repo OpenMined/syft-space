@@ -407,3 +407,13 @@ def test_the_pick_is_read_from_the_first_line_only() -> None:
     assert grade_mcq("**B**\n\nA. and C. are ruled out.", "B) x") is True
     assert grade_mcq("Let me think.\n... the details of statement B.", "B) x") is None
     assert grade_mcq("Statement A is true, statement C is false.", "C) x") is True
+
+
+def test_a_refusal_or_a_stray_letter_is_not_a_pick() -> None:
+    """Tempo 27.11: a refusal naming "options A–D", and "batch III A."."""
+    refusal = "I don't know. I can't tell which of the options A–D matches."
+    assert grade_mcq(refusal, "B) x") is None
+    stray = "Pilihan D (142.486) adalah angka itu, bukan jumlah pendaftar batch III A."
+    assert grade_mcq(stray, "D) x") is True
+    assert grade_mcq("Jawaban: B", "B) x") is True
+    assert grade_mcq("La opción C es la correcta.", "C) x") is True

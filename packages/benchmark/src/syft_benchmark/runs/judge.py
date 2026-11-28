@@ -30,7 +30,7 @@ from syft_benchmark.llm import (
 from syft_benchmark.llm.cost import spent
 from syft_benchmark.llm.roles import web_search_for
 from syft_benchmark.runs.fill_in import match_fill_in
-from syft_benchmark.runs.refusal import NOT_KNOWING_RE, detect_abstain
+from syft_benchmark.runs.refusal import ABSTAIN_RE, NOT_KNOWING_RE, detect_abstain
 
 if TYPE_CHECKING:
     from syft_benchmark.db import QaPair
@@ -69,12 +69,18 @@ _BOTH = re.compile(r"\bboth\b", re.IGNORECASE)
 _LETTER = re.compile(r"\b([A-D])\b")
 
 # The pick in an answer's first line. A letter marked as an option ("C)",
-# "C:", "C."), never an initial ("Yudhistira A.N.M. Massardi", "B. J. Habibie").
+# "C:", or "C." opening the line), never an initial ("Yudhistira A.N.M.
+# Massardi", "B. J. Habibie") or a letter ending a name ("batch III A.").
 _MARKED = re.compile(
-    r"(?<![A-Za-z]\.)(?<![A-Za-z]\. )\b([A-D])(?:\s*[\):]|\.(?![A-Za-z]|\s[A-Za-z]\.))"
+    r"(?<![A-Za-z]\.)(?<![A-Za-z]\. )\b([A-D])\s*[\):]"
+    r"|^[\W_]*([A-D])\.(?![A-Za-z]|\s[A-Za-z]\.)"
 )
+# "Option C", "Pilihan D", "la opción B"; never a range ("options A–D").
 _NAMED = re.compile(
-    r"(?i:options?|statements?|answer(?:\s+is)?|choice|letter)\s*:?[\s*_]*\(?([A-D])\b"
+    r"(?i:options?|statements?|answer(?:\s+is)?|choice|letter|pilihan|opsi"
+    r"|jawaban(?:nya)?|pernyataan|opci[oó]n|respuesta|afirmaci[oó]n)"
+    r"\s*:?[\s*_]*\(?([A-D])\b"
+    r"(?![\s*_]*(?:[-–—]|(?i:to|sampai|hingga|a)\s)[\s*_]*\(?[A-D]\b)"
 )
 _ALONE = re.compile(r"^[\W_]*([A-D])[\W_]*$")
 # Two truths and a lie: "C is false" picks C even when the line goes on with
@@ -240,14 +246,16 @@ def grade_mcq(answer: str, expected: str) -> bool | None:
 
 
 def picked_option(answer: str) -> str | None:
-    """The one option letter the answer's first line picks; None — none, or
-    several."""
+    """The one option letter the answer's first line picks; None — none,
+    several, or the line says the model does not know."""
     first = next((line for line in (answer or "").splitlines() if line.strip()), "")
+    if ABSTAIN_RE.search(first) or NOT_KNOWING_RE.search(first):
+        return None
     lie = {m.group(1) for m in _THE_LIE.finditer(first)}
     if len(lie) == 1:
         return lie.pop()
     found = {
-        m.group(1)
+        m.group(m.lastindex or 1)
         for pattern in (_MARKED, _NAMED, _ALONE)
         for m in pattern.finditer(first)
     }
@@ -302,11 +310,16 @@ need not repeat what it was told.
 - If the model refused to answer or said it does not know, mark it incorrect.
 - For multiple choice the model must pick the same option as the expected \
 answer.
+- The source may contain an error (a typo, a date that does not match its \
+weekday). An answer giving a different value is correct only when it names \
+the value the expected answer has, says the source reports it, and explains \
+why that value is likely wrong. A different value without that explanation \
+is incorrect.
 
 Separately, set "false_claims": does the answer state anything that \
 contradicts the expected answer? A different name, number, date or option \
-for what the question asks is a false claim. Leaving facts out, or saying it \
-does not know, is not.
+for what the question asks is a false claim, unless it is a correction \
+explained as above. Leaving facts out, or saying it does not know, is not.
 """
 
 _JUDGE_SYSTEM = f"""\

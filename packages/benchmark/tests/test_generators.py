@@ -668,6 +668,16 @@ def test_multihop_never_states_a_hop_fact() -> None:
     prompt = " ".join(MULTIHOP_SYSTEM.format(n=2).split())
     assert "Given [fact A]" not in prompt
     assert "Never state a hop fact in the question" in prompt
+    # Tempo 27.11: a hop fact the question did not ask for failed answers.
+    assert "Ask for every hop fact" in prompt
+
+
+def test_the_judge_accepts_only_an_explained_correction_of_the_source() -> None:
+    from syft_benchmark.runs.judge import JUDGE_RULES
+
+    rules = " ".join(JUDGE_RULES.split())
+    assert "explains why that value is likely wrong" in rules
+    assert "A different value without that explanation is incorrect" in rules
 
 
 # --- grounding of short answers ----------------------------------------------

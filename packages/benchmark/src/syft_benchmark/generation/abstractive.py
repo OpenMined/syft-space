@@ -77,6 +77,10 @@ subject of a question.
 facts. Someone who read a single paragraph should fail.
   - Never state a hop fact in the question: name the subjects and ask for \
 what connects them, so that only someone who knows both facts can answer.
+  - Ask for every hop fact: each entry of hop_facts is something the question \
+asks the answer to state ("which project did the session discuss, and what \
+did the council decide on it?"). An answer that gives what the question asks \
+for states every hop fact.
   - Multi-hop patterns:
       * "How does [thing described in one place] relate to [outcome described \
 elsewhere]?"
