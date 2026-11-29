@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
 from sqlmodel import SQLModel
 
@@ -28,6 +29,7 @@ from syft_space.components.policies.entities import Policy  # noqa: F401
 from syft_space.components.shared import client_cache
 from syft_space.components.shared.database import AsyncDatabase, SQLiteConfig
 from syft_space.components.tenants.entities import Tenant
+from syft_space.components.vector_stores.chromadb_local import lexical_index
 from syft_space.components.wallets.entities import Wallet  # noqa: F401
 
 
@@ -36,6 +38,12 @@ async def _clear_client_cache():
     """Cached clients bind to the loop that built them; each test gets a new one."""
     yield
     await client_cache.close_all()
+
+
+@pytest.fixture(autouse=True)
+def _lexical_indexes_in_tmp(monkeypatch, tmp_path):
+    """Ingest writes a lexical index per collection; keep it out of the home."""
+    monkeypatch.setattr(lexical_index, "LEXICAL_BASE_DIR", tmp_path / "lexical")
 
 
 # ============== Databases ==============

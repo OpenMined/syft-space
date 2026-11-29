@@ -182,6 +182,7 @@ class DatasetRepository(AsyncBaseRepository[Dataset]):
         tags: str | None = None,
         configuration: dict[str, Any] | None = None,
         filterable_fields: list[str] | None | UnsetType = UNSET,
+        pending_index_settings: dict[str, Any] | None | UnsetType = UNSET,
     ) -> Dataset | None:
         """Update a dataset by name within a tenant.
 
@@ -199,6 +200,8 @@ class DatasetRepository(AsyncBaseRepository[Dataset]):
             filterable_fields: Fields a query may filter on. ``None`` allows
                 every filterable field, a list restricts to it; ``UNSET``
                 leaves the existing value untouched.
+            pending_index_settings: Index settings waiting for a re-ingest;
+                ``None`` clears them, ``UNSET`` leaves them untouched.
 
         Returns:
             Updated dataset if found, None otherwise
@@ -256,6 +259,8 @@ class DatasetRepository(AsyncBaseRepository[Dataset]):
                 dataset.configuration = configuration
             if not isinstance(filterable_fields, UnsetType):
                 dataset.filterable_fields = filterable_fields
+            if not isinstance(pending_index_settings, UnsetType):
+                dataset.pending_index_settings = pending_index_settings
 
             # Update timestamp
             dataset.updated_at = datetime.now(timezone.utc)
@@ -279,3 +284,52 @@ class DatasetRepository(AsyncBaseRepository[Dataset]):
                 raise ValueError(
                     "Unique constraint violation: dataset name may already exist"
                 ) from e
+
+    async def get_with_reingest(self) -> list[Dataset]:
+        """Every dataset with a running or failed re-ingest, across tenants."""
+        async with self.db.get_session() as session:
+            result = await session.exec(
+                select(Dataset).where(Dataset.reingest_state.isnot(None))
+            )
+            return list(result.all())
+
+    async def set_reingest(
+        self,
+        dataset_id: UUID,
+        state: str | None,
+        job: dict[str, Any] | None,
+        *,
+        configuration: dict[str, Any] | UnsetType = UNSET,
+        pending_index_settings: dict[str, Any] | None | UnsetType = UNSET,
+        expected_started_at: str | None = None,
+    ) -> Dataset | None:
+        """Write a dataset's re-ingest state and job, and with a swap its
+        applied ``configuration`` and ``pending_index_settings``, in one commit.
+
+        ``expected_started_at`` guards a progress write: it applies only while
+        the stored job is the one that started then, so it cannot overwrite a
+        re-ingest started since. ``updated_at`` moves only with the
+        configuration: progress is not an edit.
+
+        Returns:
+            The dataset, or None if it is gone or the guard did not match.
+        """
+        async with self.db.get_session() as session:
+            dataset = await session.get(Dataset, dataset_id)
+            if dataset is None:
+                return None
+            if expected_started_at is not None and (
+                (dataset.reingest_job or {}).get("started_at") != expected_started_at
+            ):
+                return None
+            dataset.reingest_state = state
+            dataset.reingest_job = job
+            if not isinstance(configuration, UnsetType):
+                dataset.configuration = configuration
+                dataset.updated_at = datetime.now(timezone.utc)
+            if not isinstance(pending_index_settings, UnsetType):
+                dataset.pending_index_settings = pending_index_settings
+            session.add(dataset)
+            await session.commit()
+            await session.refresh(dataset)
+            return dataset

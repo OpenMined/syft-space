@@ -15,12 +15,20 @@ from typing import Any
 
 import pytest
 
-from syft_space.components.chunking import chunker as chunker_mod
 from syft_space.components.chunking.chunker import (
     _build_hybrid_chunker,
     _build_prose_tokenizer,
     _heuristic_count_tokens,
+    default_chunking,
 )
+
+_MODEL = "intfloat/multilingual-e5-large"
+_MAX_TOKENS = default_chunking().split_tokens
+
+
+def _build():
+    return _build_prose_tokenizer(_MODEL, _MAX_TOKENS)
+
 
 _HF_TOKENIZER_MODULE = "docling_core.transforms.chunker.tokenizer.huggingface"
 
@@ -41,7 +49,7 @@ requires_docling = pytest.mark.skipif(
 
 class _FakeTokenizer:
     def get_max_tokens(self) -> int:
-        return chunker_mod._PROSE_TOKENIZER_MAX_TOKENS
+        return _MAX_TOKENS
 
     def get_tokenizer(self):
         return None
@@ -97,29 +105,26 @@ def loader(monkeypatch) -> _StubLoader:
 
 
 def test_never_sends_a_credential(loader):
-    _build_prose_tokenizer()
+    _build()
 
     assert loader.calls, "tokenizer loader was not called"
     assert all(call["token"] is False for call in loader.calls)
 
 
 def test_tries_the_local_cache_first(loader):
-    _build_prose_tokenizer()
+    _build()
 
     assert loader.local_flags[0] is True
 
 
 def test_max_tokens_is_passed_so_docling_does_not_fetch_the_config(loader):
-    _build_prose_tokenizer()
+    _build()
 
-    assert all(
-        call["max_tokens"] == chunker_mod._PROSE_TOKENIZER_MAX_TOKENS
-        for call in loader.calls
-    )
+    assert all(call["max_tokens"] == _MAX_TOKENS for call in loader.calls)
 
 
 def test_warm_cache_never_touches_the_network(loader):
-    _build_prose_tokenizer()
+    _build()
 
     assert loader.local_flags == [True]
 
@@ -134,7 +139,7 @@ def test_cold_cache_downloads_once_without_falling_back(loader, caplog):
     )
 
     with caplog.at_level("DEBUG"):
-        assert _build_prose_tokenizer() is not None
+        assert _build() is not None
 
     assert loader.local_flags == [True, False]
     assert not [r for r in caplog.records if "heuristic counter" in r.getMessage()]
@@ -143,7 +148,7 @@ def test_cold_cache_downloads_once_without_falling_back(loader, caplog):
 def test_returns_none_when_both_attempts_fail(loader):
     loader.fails_when = lambda kw: OSError("offline")
 
-    assert _build_prose_tokenizer() is None
+    assert _build() is None
     assert loader.local_flags == [True, False]
 
 
@@ -159,7 +164,7 @@ def test_cache_failure_reason_is_recorded_even_when_the_download_succeeds(
     )
 
     with caplog.at_level("ERROR"):
-        assert _build_prose_tokenizer() is not None
+        assert _build() is not None
 
     errors = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1
@@ -170,7 +175,7 @@ def test_failure_warning_carries_the_traceback(loader, caplog):
     loader.fails_when = lambda kw: OSError("connection refused")
 
     with caplog.at_level("WARNING"):
-        assert _build_prose_tokenizer() is None
+        assert _build() is None
 
     (record,) = [r for r in caplog.records if r.levelname == "WARNING"]
     assert "connection refused" in record.exc_text
@@ -180,7 +185,7 @@ def test_warns_only_when_both_attempts_fail(loader, caplog):
     loader.fails_when = lambda kw: OSError("offline")
 
     with caplog.at_level("WARNING"):
-        _build_prose_tokenizer()
+        _build()
 
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warnings) == 1
@@ -202,7 +207,7 @@ def test_prose_chunker_degrades_instead_of_failing_ingestion(loader, failure):
     chunker = _build_hybrid_chunker(heuristic=False)
 
     assert chunker.tokenizer.get_tokenizer() is _heuristic_count_tokens
-    assert chunker.tokenizer.get_max_tokens() == chunker_mod._PROSE_TOKENIZER_MAX_TOKENS
+    assert chunker.tokenizer.get_max_tokens() == _MAX_TOKENS
 
 
 @requires_docling

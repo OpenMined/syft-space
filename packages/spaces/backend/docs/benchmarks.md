@@ -118,6 +118,8 @@ models whose built-in search may ignore them.
 | `POST /report/combined` | `{job_ids, title?}`: a combined run (201); runs that differ are the benchmark's 422 `{"detail", "differences"}` |
 | `POST /report/combined/{job}/members` | `{job_ids}`: add runs to a combined run; same 422 |
 | `GET /report/runs/{job}/summary.docx`, `/export.xlsx` | Downloads |
+| `GET /report/retrieval-history?limit=` | The endpoint's search quality per run that measured it (`retrieval_eval`), oldest first |
+| `GET`, `POST /test-sets`; `GET`, `DELETE /test-sets/{id}` | Test sets taken from this endpoint's questions: list, create (201; 409 when the name and version exist), one with its items and gold, delete (see the benchmark's control-api.md, "Test sets") |
 
 Console and report calls are proxied: for each call the Space mints a session
 token scoped to this target and calls the benchmark's `/console/*` routes with
@@ -129,3 +131,91 @@ way, as one: figures recomputed from their answers, a question asked twice
 counted once from the earlier run (see control-api.md, "Combined runs").
 
 Benchmark wiring lives in `benchmark_connections` and `benchmark_targets`.
+
+## Search quality
+
+A Space-level page (sidebar **Search quality**, `/search-quality`, shown with
+the benchmark on): one test set searched on several measured endpoints, to
+choose a search configuration.
+
+- **New comparison**: the questions — an existing test set, a new one frozen
+  from an endpoint's questions (name, version, statuses, kinds, ids to leave
+  out), or an imported export (.json); the endpoints, in order, the first
+  being the current search; **Run**. Endpoints measured by another benchmark
+  than the test set's are not offered.
+- **List**: newest first, with progress and *Stop* while running, the best
+  Recall@5 when done, *Delete*.
+- **Report** (`/search-quality/{id}`): the conclusion (best against current,
+  with the median search time); the summary (Recall@5 and MRR by answer with
+  95% intervals, Recall@5 by article, search time p50/p95; current and best
+  marked; index size and memory are not measured, shown as —); recall within
+  k = 1…20 per endpoint, a dot at the passages it gives the model; Recall@5
+  against search time; by kind (fill-ins first); how it was measured (test
+  set and version, corpus, dates, metrics version, differing articles or
+  settings, what was left out and what each configured cut-off would drop);
+  **Download report** (.docx). *Details* adds the questions × endpoints matrix
+  (a row opens what each search returned), the search profiles and
+  **Download Excel**.
+
+| Route (`/api/v1/benchmarks/...`) | What it does |
+| --- | --- |
+| `GET /measured-endpoints` | This Space's measured endpoints and their benchmark |
+| `GET /test-sets` | Test sets from this Space's endpoints, and imported ones; no texts |
+| `POST /test-sets/import?connection_id=` | `{document, name?, version?}`: 201, or 200 when the same set is there |
+| `GET`, `POST /comparisons` | Comparisons touching this Space's endpoints; queue one `{test_set_id, targets, name?, notes?}` (202). Every target must be measured here, by one benchmark (422) |
+| `GET /comparisons/{id}`, `/questions?returned=` | The comparison with profiles and figures; the matrix without texts |
+| `POST /comparisons/{id}/cancel`, `DELETE /comparisons/{id}` | Stop (409 when finished), delete (409 while running) |
+| `GET /comparisons/{id}/texts`, `/report.docx`, `/export.xlsx` | Through a console session of the comparison's first endpoint here |
+
+Lists and figures use the benchmark's service routes and are kept to
+comparisons and sets that touch this Space's endpoints; a comparison that
+touches none is 404. Creating a test set from an endpoint is
+`POST /endpoints/{slug}/test-sets` above.
+
+## Search profile and file check
+
+Two admin-key routes (not behind `SYFT_BENCHMARK_ENABLED`) tell a measurement
+what it measured. They name the dataset's files, so they are never public; the
+benchmark calls them with the target's Space token, as it calls `/preview`.
+
+`GET /api/v1/endpoints/{slug}/search-profile` — the endpoint's dataset as
+indexed and searched:
+
+| Field | Holds |
+| --- | --- |
+| `dataset` | `id`, `name`, `type` (dtype), `vector_store` |
+| `response_type` | The endpoint's `raw`, `summary` or `both`; `summary` returns no references |
+| `space_version` | The `syft_space` package version |
+| `index` | `embedding_model`, `embedding_dimension`, `legacy`, `collection_model`, `collection_dimension`, `chunking` (`tokenizer`, `chunk_size`, `chunk_overlap`), `hnsw` (build parameters from the collection's configuration). Resolved, legacy defaults included. `null` for Weaviate |
+| `search` | `top_k_default`, `similarity_threshold_default` (a query overrides both), `ef_search`, `hybrid` (`{mode, rrf_k, weights: {vector, lexical}}`; only `mode` when `off`; `null` for Weaviate), `dataset_settings` (the config's `search`-section fields) |
+| `hybrid_index` | The word index hybrid search reads (`bm25` state, `chunks`, `sparse_chunks`, `sparse_ready`); while it is not ready hybrid search runs vector-only. Not hashed |
+| `filterable_fields`, `pending_index_settings` | As stored on the dataset |
+| `corpus` | `documents`, `chunks`, `fingerprint`, `fingerprint_scheme`, `content_fingerprints` (`stored`, `computed`, `mixed`, `none`) |
+| `fingerprint` | sha256 of the canonical JSON (sorted keys, no spaces, UTF-8) of `dataset_type`, `space_version`, `index`, `search` and `corpus` (`documents`, `chunks`, `fingerprint`) |
+| `settings_fingerprint` | The same without `corpus` |
+
+Two measurements with one `fingerprint` searched the same corpus the same way.
+Identity (slug, dataset id and name), `response_type` and `filterable_fields`
+are not hashed.
+
+The corpus fingerprint (`sorted-file-names+sha256-nfkc-nows`) is sha256 of the
+canonical JSON of the sorted `[file_name, content_sha256]` pairs, one per
+document: the same files with the same texts hash the same whatever their
+chunking, ids or paths. The profile reads every chunk's metadata, so it takes
+longer on a large dataset.
+
+`POST /api/v1/endpoints/{slug}/files/check` with `{"files": [...]}` (file
+names or absolute paths, up to 2000) answers per file: `present`, `chunks` and
+`content_sha256` (of the one matching document, `null` when none or several
+match), and `documents` (every match: `doc_id`, `file_name`, `absolute_path`,
+`chunks`, `content_sha256`, `fingerprint_source`). Weaviate datasets get `422`.
+
+`content_sha256` uses the benchmark's scheme, `sha256-nfkc-nows`: the
+document's chunk texts in `chunk_index` order, the overlap prefix cut from each
+chunk after the first, a header left at the start of chunk 0 cut when the
+source did not lift it into `doc_*` metadata, NFKC-normalised, all whitespace
+removed. Ingest writes it into every chunk as `syft_content_sha256` with
+`syft_content_scheme` (hidden metadata). Chunks ingested before that carry
+none; the check computes it from their texts (`fingerprint_source:
+"computed"`). Shared test vectors in `tests/fixtures/content_fingerprint_vectors.json`
+(the same file in the benchmark) pin both implementations.

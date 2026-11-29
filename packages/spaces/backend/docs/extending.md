@@ -94,7 +94,9 @@ composes the user-facing schema from the two, so **declare a field once, on
 the axis it belongs to**, and say two things about it with `cfg_flags`:
 
 - **Can the owner change it after creation?** `editable=True`. Anything
-  without the flag is locked.
+  without the flag is locked. `section="index"` marks a field that shapes
+  what is stored: an edit to it is saved as pending until a re-ingest
+  (`section="search"`: applies to the next query).
 - **Who may see its value?** `visibility`: `PUBLIC` (default), `SECRET`
   (never returned by the API) or `INTERNAL` (returned, not meant for a form,
   such as a port the provisioner fills in). An internal field cannot be

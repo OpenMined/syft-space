@@ -12,6 +12,7 @@ from syft_benchmark.db import QaPair, session_scope
 from syft_benchmark.generation import gold, pipeline
 from syft_benchmark.generation.generators import GENERATORS
 from syft_benchmark.generation.pair import Pair
+from syft_benchmark.retrieval.matching import passage_in_chunk, tokens
 from syft_benchmark.sources import Chunk, Document, load_documents, text_fingerprint
 from syft_benchmark.sources.chroma import FINGERPRINT_SCHEME
 
@@ -250,6 +251,15 @@ def test_sentences_keep_abbreviations_and_closing_quotes() -> None:
     ]
 
 
+def test_evidence_is_found_in_another_chunking_by_the_metrics_rule() -> None:
+    passage = "Mayor Ana Ruiz said the work’s cost — $4.2 million."
+    rechunked = (
+        "…lighthouse.  MAYOR Ana Ruiz said\nthe work's cost - $4.2 million. Then"
+    )
+
+    assert passage_in_chunk(tokens(passage), tokens(rechunked))
+
+
 @pytest.mark.parametrize(
     ("key", "question", "answer", "meta"),
     [
@@ -273,7 +283,7 @@ def test_sentences_keep_abbreviations_and_closing_quotes() -> None:
         ),
     ],
 )
-def test_every_located_passage_is_verbatim_in_its_chunk(
+def test_every_located_passage_matches_its_chunk_under_the_metrics_rule(
     key: str, question: str, answer: str, meta: dict[str, Any]
 ) -> None:
     chunk_id = "doc:d1" if key == "multihop_synthesis" else "d1_0"
@@ -283,7 +293,7 @@ def test_every_located_passage_is_verbatim_in_its_chunk(
     passages = [p for e in found["evidence"] for p in e["passages"]]
     assert passages
     for p in passages:
-        assert p["text"] in texts[p["chunk_id"]]
+        assert passage_in_chunk(tokens(p["text"]), tokens(texts[p["chunk_id"]]))
 
 
 def test_the_fingerprint_ignores_chunking_but_not_the_words() -> None:

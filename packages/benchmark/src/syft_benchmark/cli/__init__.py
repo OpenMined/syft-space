@@ -12,6 +12,7 @@ import sys
 import typer
 
 from syft_benchmark.cli import (
+    compare,
     console,
     dataset,
     diagnostics,
@@ -19,6 +20,7 @@ from syft_benchmark.cli import (
     measure,
     reports,
     service,
+    testsets,
 )
 
 app = typer.Typer(
@@ -52,6 +54,8 @@ app.command()(measure.cycle)
 app.command()(service.serve)
 app.add_typer(installation.settings_app, name="settings")
 app.add_typer(installation.secrets_app, name="secrets")
+app.add_typer(testsets.testset_app, name="test-set")
+app.add_typer(compare.compare_app, name="compare")
 
 
 def main() -> None:

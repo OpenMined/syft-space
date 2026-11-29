@@ -17,11 +17,14 @@ re-indexing within moments.
 | --- | --- | --- | --- |
 | `collectionName` | auto | generated | ChromaDB collection to write into |
 | `httpPort` | no | auto | Port of the local ChromaDB server |
+| index settings | no | see [Index and search settings](./README.md#index-and-search-settings) | Embedding model, chunk size and overlap, HNSW build parameters |
+| search settings | no | see [Index and search settings](./README.md#index-and-search-settings) | HNSW `ef_search` |
 | `ingestFileTypeOptions` | no | see below | Which file extensions to admit |
 
 Admitted by default: `.pdf` `.txt` `.html` `.xlsx` `.docx` `.md` `.csv` `.json`
 
-None of these can be changed once the dataset exists; what you *watch* can,
+Only the index settings (pending until a re-ingest) and the search settings
+can be changed once the dataset exists; what you *watch* can too,
 through the selection (see below).
 
 There are no credentials — the server reads the files as whatever user it runs
@@ -81,7 +84,9 @@ chunk's headings carry it.
 
 The fingerprint is the file's **size plus modification time**. Edit and save,
 and both change — the file is re-indexed, replacing its old chunks. Touching a
-file without changing it leaves the fingerprint alone and costs nothing.
+file without changing it leaves the fingerprint alone and costs nothing. A
+[re-ingest](./README.md#re-ingest) processes every file whatever its
+fingerprint.
 
 Paths are resolved before use, so a symlinked pick and the real file agree on
 one identity instead of being indexed twice.

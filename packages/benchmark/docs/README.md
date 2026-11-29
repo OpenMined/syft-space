@@ -111,6 +111,7 @@ service up, use `cycle` only for a single pass.
 | [data-model.md](data-model.md) | the tables and the decisions baked into them |
 | [privacy.md](privacy.md) | four privacy invariants as executable checks |
 | [limitations.md](limitations.md) | known limitations of the methodology |
+| [retrieval-metrics.md](retrieval-metrics.md) | search quality: hits by article and by answer, Recall@k, MRR, nDCG@k, intervals, paired comparison |
 
 ---
 
@@ -127,7 +128,7 @@ src/syft_benchmark/
   generation/          stages 2-3: the generators, screening, filtering, the set
   runs/                stages 4-5: the arms, the blocks, judging, resuming
   report/              stages 6-7: metrics, the documents, the audit export
-  retrieval/           arm C: whether the source chunk was found and shown
+  retrieval/           search quality metrics, one versioned calculation
   control/             the service: routes, settings layers, targets, jobs, the schedule
 tests/                 including the invariants as executable checks
 alembic/versions/      the schema migrations

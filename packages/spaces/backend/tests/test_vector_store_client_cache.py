@@ -6,6 +6,7 @@ module level and is keyed by the connection fields, not the instance.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from types import SimpleNamespace
 
 import pytest
@@ -257,21 +258,26 @@ async def test_chromadb_instances_share_one_client(monkeypatch):
     assert fake.calls == 1
 
 
-def test_chromadb_embedding_model_is_built_once_per_process(monkeypatch):
-    built = 0
+def test_chromadb_embedding_model_is_built_once_per_model(monkeypatch):
+    from syft_space.components.embeddings import embedder as embedder_module
 
-    class FakeEmbeddingFn:
-        def __init__(self):
-            nonlocal built
-            built += 1
+    built: list[str] = []
+
+    class FakeEmbedder:
+        def __init__(self, spec):
+            built.append(spec.name)
 
         def __call__(self, texts):
             return [[0.0] for _ in texts]
 
-    monkeypatch.setattr(chroma_module, "_import_embedding_fn", lambda: FakeEmbeddingFn)
-    monkeypatch.setattr(ChromaDBLocalVectorStore, "_embedding_fn", None)
+    monkeypatch.setattr(embedder_module, "TransformerEmbedder", FakeEmbedder)
+    monkeypatch.setattr(embedder_module, "_embedders", OrderedDict())
 
+    small = "intfloat/multilingual-e5-small"
     ChromaDBLocalVectorStore({"collectionName": "a"})._generate_embeddings(["x"])
     ChromaDBLocalVectorStore({"collectionName": "b"})._generate_embeddings(["y"])
+    ChromaDBLocalVectorStore(
+        {"collectionName": "c", "embeddingModel": small}
+    )._generate_embeddings(["z"])
 
-    assert built == 1
+    assert built == ["intfloat/multilingual-e5-large", small]

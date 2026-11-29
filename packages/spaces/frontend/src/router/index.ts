@@ -86,6 +86,18 @@ const router = createRouter({
       component: () => import('../pages/AnalyticsPage.vue'),
     },
     {
+      path: '/search-quality',
+      name: 'search-quality',
+      component: () => import('../pages/SearchQualityPage.vue'),
+      meta: { feature: 'benchmark' },
+    },
+    {
+      path: '/search-quality/:id',
+      name: 'search-quality-comparison',
+      component: () => import('../pages/SearchQualityPage.vue'),
+      meta: { feature: 'benchmark' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('../pages/SettingsPage.vue'),

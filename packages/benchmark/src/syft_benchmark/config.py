@@ -365,7 +365,9 @@ class JobKind(StrEnum):
     input (pending pairs; pending verdicts), so each has its own kind and route.
     ``REASK`` asks the questions finished runs asked again, the same way
     (``control.reask``). ``COMBINED`` is never queued: a record over other
-    jobs' results, finished at creation (``control.combined``).
+    jobs' results, finished at creation (``control.combined``). ``COMPARISON``
+    searches a test set on several targets with no model or judge
+    (``control.comparisons``); it belongs to no single target.
     """
 
     PIPELINE = "pipeline"
@@ -373,6 +375,7 @@ class JobKind(StrEnum):
     JUDGE = "judge"
     REASK = "reask"
     COMBINED = "combined"
+    COMPARISON = "comparison"
 
 
 class DatasetMode(StrEnum):
@@ -881,6 +884,14 @@ class Settings(BaseSettings):
         description=(
             "The quality check model, called at the question writer's address: "
             "it sees the article. Empty — the question writer"
+        ),
+    )
+    retrieval_eval: bool = Field(
+        default=False,
+        description=(
+            "Search the endpoint for every new question with gold before the "
+            "archive check and record its retrieval ranks (Recall@k, MRR); no "
+            "model call"
         ),
     )
     answer_coverage_threshold: float = Field(

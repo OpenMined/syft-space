@@ -5,6 +5,7 @@ of older comma-joined chunks."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -163,6 +164,7 @@ class _Collection:
 
 def _store() -> ChromaDBLocalVectorStore:
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
+    store.config = SimpleNamespace(collection_name="t", hybrid_mode="off")
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
     return store
 
@@ -180,7 +182,7 @@ async def test_search_passes_the_where_clause(monkeypatch):
         return _Client()
 
     store.get_client = get_client  # type: ignore[method-assign]
-    store.config = type("C", (), {"collection_name": "c"})()
+    store.config = type("C", (), {"collection_name": "c", "hybrid_mode": "off"})()
     filters = validate_filters(NODE.validate_python(_cond("price", "lt", 5)), SPEC)
     ctx = SearchContext(sender="u@example.org", dataset_id=uuid4())
     await store.search(ctx, "q", SearchParameters(filters=filters))
@@ -338,7 +340,7 @@ async def test_the_store_migrates_every_declared_list_field_including_hidden(
         return _Client()
 
     store.get_client = get_client  # type: ignore[method-assign]
-    store.config = type("C", (), {"collection_name": "c"})()
+    store.config = type("C", (), {"collection_name": "c", "hybrid_mode": "off"})()
 
     class _Source(MetadataFields):
         fields = (MetadataField(name="tags", type=MetadataType.STRING_LIST),)

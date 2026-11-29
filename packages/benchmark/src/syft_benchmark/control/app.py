@@ -17,10 +17,13 @@ from loguru import logger
 from syft_benchmark.config import Settings, get_settings
 from syft_benchmark.control import jobs as job_queue
 from syft_benchmark.control import targets as registry
+from syft_benchmark.control.comparison_routes import router as comparison_router
 from syft_benchmark.control.console_routes import router as console_router
 from syft_benchmark.control.installation_routes import router as installation_router
 from syft_benchmark.control.report_routes import router as report_router
+from syft_benchmark.control.retrieval_routes import router as retrieval_router
 from syft_benchmark.control.target_routes import router as target_router
+from syft_benchmark.control.testset_routes import router as testset_router
 from syft_benchmark.control.ticker import Ticker
 from syft_benchmark.db import store
 from syft_benchmark.db.session import session_scope
@@ -93,4 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(target_router)
     app.include_router(console_router)
     app.include_router(report_router)
+    app.include_router(testset_router)
+    app.include_router(comparison_router)
+    app.include_router(retrieval_router)
     return app

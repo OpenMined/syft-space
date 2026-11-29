@@ -64,6 +64,30 @@ class Dataset(SQLModel, table=True):
             "type declares filterable; an empty list means none."
         ),
     )
+    pending_index_settings: dict | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+        description=(
+            "Index settings saved but not applied yet. ``configuration`` keeps "
+            "the ones the collection was built with, which ingest and search "
+            "use until a re-ingest applies these. None: nothing pending."
+        ),
+    )
+    reingest_state: str | None = Field(
+        default=None,
+        description=(
+            "A re-ingest of this dataset: ``reingesting`` or ``failed`` "
+            "(``datasets.reingest_state.ReingestState``). None: no re-ingest."
+        ),
+    )
+    reingest_job: dict | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+        description=(
+            "The re-ingest's mode, target index settings and progress; set "
+            "together with ``reingest_state``."
+        ),
+    )
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

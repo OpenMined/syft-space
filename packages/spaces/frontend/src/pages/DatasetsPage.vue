@@ -96,6 +96,23 @@
               <div class="flex-1">
                 <div class="flex items-center gap-3 mb-2">
                   <h3 class="heading-4 text-foreground">{{ dataSource.name }}</h3>
+                  <Hint
+                    v-if="indexStateLabel(dataSource.indexState, dataSource.reingest)"
+                    :text="indexStateHint(dataSource.indexState, dataSource.reingest)"
+                  >
+                    <Badge
+                      variant="outline"
+                      :class="
+                        dataSource.indexState === 'reingest_failed'
+                          ? 'bg-destructive/10 text-destructive border-destructive/30'
+                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                      "
+                      class="body-sm px-2.5 py-1 rounded-md"
+                      data-testid="list-index-state"
+                    >
+                      {{ indexStateLabel(dataSource.indexState, dataSource.reingest) }}
+                    </Badge>
+                  </Hint>
                   <div
                     :class="
                       dataSource.status === 'running'
@@ -250,7 +267,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Database, Plus, Edit, Trash2, Link, Search, FolderOpen } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -261,7 +278,10 @@ import CreateDatasetDialogSimple from '@/components/CreateDatasetDialogSimple.vu
 import EditDatasetDialog, { type EditableDataset } from '@/components/EditDatasetDialog.vue'
 import RepublishBanner from '@/components/RepublishBanner.vue'
 import type { RepublishTarget } from '@/composables/useRepublish'
-import type { DatasetResponse } from '@/api/types'
+import type { DatasetResponse, IndexState, ReingestProgress } from '@/api/types'
+import { datasetsApi } from '@/api/endpoints/datasets'
+import Hint from '@/components/benchmark/Hint.vue'
+import { indexStateHint, indexStateLabel } from '@/lib/reingest'
 import PickSourceDialog from '@/components/PickSourceDialog.vue'
 import DeleteConfirmationDialog from '@/components/DeleteConfirmationDialog.vue'
 import { useDatasets } from '@/composables/useDatasets'
@@ -280,6 +300,8 @@ interface DataSource {
   isCustom?: boolean
   configuration?: Record<string, unknown>
   connected_endpoints: Array<{ id: string; name: string; slug: string }>
+  indexState?: IndexState
+  reingest?: ReingestProgress | null
 }
 
 const router = useRouter()
@@ -300,6 +322,34 @@ const {
 const dataSources = computed(() => {
   return datasets.value.map(transformDataset)
 })
+
+// How often the list refreshes while a dataset re-ingests, for its progress.
+const REINGEST_POLL_MS = 5000
+const anyReingesting = computed(() =>
+  datasets.value.some((dataset) => dataset.index_state === 'reingesting'),
+)
+let reingestPoll: ReturnType<typeof setInterval> | null = null
+
+const stopReingestPoll = () => {
+  if (reingestPoll !== null) clearInterval(reingestPoll)
+  reingestPoll = null
+}
+
+// Without the loading flag, so the list does not flash its skeleton.
+const refreshQuietly = async () => {
+  try {
+    datasets.value = await datasetsApi.list()
+  } catch (err) {
+    console.error('Failed to refresh datasets:', err)
+  }
+}
+
+watch(anyReingesting, (running) => {
+  stopReingestPoll()
+  if (running) reingestPoll = setInterval(refreshQuietly, REINGEST_POLL_MS)
+})
+
+onUnmounted(stopReingestPoll)
 
 const showCreateDataSourceDialog = ref(false)
 const showPickSourceDialog = ref(false)

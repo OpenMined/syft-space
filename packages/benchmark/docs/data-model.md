@@ -1,7 +1,8 @@
 # The data schema
 
-Eleven tables in the benchmark's own Postgres (`db/models.py`, migrations in
-`alembic/versions/`): four for the measurement, the rest for the service.
+Seventeen tables in the benchmark's own Postgres (`db/models.py`, migrations in
+`alembic/versions/`): four for the measurement, two for test sets, three for
+search comparisons, the rest for the service.
 
 ```mermaid
 erDiagram
@@ -89,13 +90,25 @@ erDiagram
 | `runs` | one pass: arm × block × model, with its settings snapshot |
 | `results` | one answer and its verdict; judges and hand verdicts add rows, never rewrite |
 | `targets` | nodes under test: address, endpoint, index location, `instrument` and `probe` overrides, `enabled`, `schedule`, `schedule_at`, `next_run_at`, `combine_periods` and `combine_marks` (per period, the last one combined) |
-| `jobs` | launches: `state`, `phase`, `kind` (`pipeline`, `filter`, `judge`, `reask`, `combined`), `trigger`, progress, `params` (request, launch snapshot, cost, timing and `pass_problems`), `error` |
+| `jobs` | launches: `state`, `phase`, `kind` (`pipeline`, `filter`, `judge`, `reask`, `combined`, `comparison`), `trigger`, progress, `params` (request, launch snapshot, cost, timing and `pass_problems`), `error` |
 | `combined_members` | the leaf jobs of a combined job (`kind = combined`), many-to-many, `position` in time order; cascades from either job |
 | `run_aggregates` | cached figures of one job; no row means recompute. Dropping a job's row drops those of the combined jobs holding it |
 | `writer_calls` | a job's writer calls that dropped drafts or failed, one row per call (unique `(job_id, call)`): prompt, reply, the dropped drafts per kind with their reason; no FK, deleted with the job |
 | `installation_settings` | the single (`id = 1`) row of installation overrides |
 | `credentials` | sealed secrets: provider keys and Space tokens |
 | `model_catalog` | one provider's model list per row, as a whole document |
+| `test_sets` | a frozen set of questions with gold: `name` + `version` (unique), `corpus`, `notes`, `source` (selection, targets, collections; `imported` on an imported set), `item_count`, `counts`, `digest` (sha256 of the items) |
+| `test_set_items` | one question of a set, by `position`: `question`, `answer`, `kind`, `expected_behavior`, `control`, `gold_level` (`full`, `derived`, `article_only`), `gold`; `qa_id`, `job_id` trace it back, no FK. Cascades from its set |
+
+| `search_comparisons` | a test set searched on targets: `name`, `notes`, `test_set_id` (FK, `RESTRICT`: a measured set cannot be deleted), `targets` (baseline first), `depth`, `query`, `metrics_version`, `job_id` (no FK), `summary` (cached figures), `created_at`, `finished_at` |
+| `search_comparison_targets` | one target of a comparison, by `position`: `title`, `endpoint`, `profile`, `profile_fingerprint`, `settings_fingerprint`, `profile_error`, `endpoint_mode`, `settings` (threshold, `retrieval_top_k`, `context_docs`, concurrency), `error`, times. Cascades |
+| `search_comparison_results` | one question × target (`position`, `target`): `status`, `error`, `article_ranks`, `answer_ranks`, `first_article`, `first_answer`, `latency_ms`, `results` (top 20: file, chunk id, score, text ≤ 6000 chars). Cascades |
+| `retrieval_evals` | a run's `retrieval_eval`: `target`, `job_id` (unique, no FK; NULL from the CLI), `endpoint`, `depth`, `metrics_version`, `profile` with `profile_fingerprint`, `settings_fingerprint`, `corpus_fingerprint`, `profile_error`, `endpoint_mode`, `settings`, `file_check_error`, `error`, `summary` (cached figures), `started_at`, `finished_at`. Kept when its job is deleted |
+| `retrieval_eval_results` | one question of the eval (`position`, unique `qa_id`): the columns of `search_comparison_results` from `kind` on. Cascades |
+
+A trigger refuses any `UPDATE` of `test_sets` and `test_set_items`: a set is
+never changed, a new version is a new set. See
+[retrieval-metrics.md](retrieval-metrics.md#test-sets).
 
 ---
 
@@ -155,6 +168,8 @@ resuming.
   (`report/job_params.py`): the judge panel and policy, the web check gate,
   the article window (`window_days`), the effective settings
   (`settings_snapshot`) and their methodology hash (`settings_hash`), the
+  endpoint's search profile and its fingerprint on a measuring launch
+  (`search_profile`, `search_profile_fingerprint`, or `search_profile_error`), the
   paths a scoped launch did not find (`documents_missing`), then the cost, the
   build per kind, the timing and, once fixed, `primary_judge`. Reports read
   these, never today's settings. A re-ask holds `reask` (`{jobs, label,

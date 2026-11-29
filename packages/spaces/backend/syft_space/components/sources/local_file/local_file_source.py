@@ -375,6 +375,8 @@ class LocalFileProvider:
     NAME = "local_file"
     METADATA_FIELDS = LocalFileMetadataFields
     CONFIG_MODEL = LocalFileDatasetConfig
+    # The files stay on disk, so a re-ingest can chunk every item again.
+    ITEMS_REFETCHABLE = True
 
     @classmethod
     def name(cls) -> str:

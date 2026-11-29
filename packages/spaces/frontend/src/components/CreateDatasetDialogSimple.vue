@@ -119,6 +119,14 @@
           </p>
         </div>
 
+        <IndexSettingsFields
+          v-if="indexSettings"
+          :schema="indexSettings"
+          :draft="indexDraft"
+          :errors="indexErrors"
+          @update="indexDraft = $event"
+        />
+
         <!-- Summary -->
         <div class="space-y-2">
           <Label for="summary" class="text-sm font-medium"> Summary </Label>
@@ -170,12 +178,21 @@ import {
 import { X } from 'lucide-vue-next'
 import SourceBrowser from '@/components/SourceBrowser.vue'
 import TagsInput from '@/components/TagsInput.vue'
+import IndexSettingsFields from '@/components/IndexSettingsFields.vue'
 import { useFileIcon } from '@/composables/useFileIcon'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '@/lib/apiError'
 import { datasetsApi } from '@/api/endpoints/datasets'
 import { sourcePresentation } from '@/config/sources'
-import type { CreateDatasetRequest, SelectionItemRequest } from '@/api/types'
+import {
+  indexConfiguration,
+  indexDraftErrors,
+  indexSchema,
+  initialIndexDraft,
+  type IndexDraft,
+  type IndexSchema,
+} from '@/lib/indexSettings'
+import type { ConfigSchemaProperty, CreateDatasetRequest, SelectionItemRequest } from '@/api/types'
 
 const props = withDefaults(
   defineProps<{
@@ -205,21 +222,23 @@ const sourceConfiguration = computed<Record<string, unknown>>(() => ({
 // selects. The schema decides which exist and their order; config/sources.ts
 // only names the values for humans.
 
-interface SchemaProperty {
-  type?: string
-  title?: string
-  description?: string
-  enum?: (string | number)[]
-  default?: unknown
-}
-
-const configSchema = ref<Record<string, SchemaProperty>>({})
+const configSchema = ref<Record<string, ConfigSchemaProperty>>({})
 const optionValues = ref<Record<string, string>>({})
+
+// Index settings (ChromaDB-backed types) have their own section below.
+const indexSettings = ref<IndexSchema | null>(null)
+const indexDraft = ref<IndexDraft>({})
+const indexErrors = computed(() =>
+  indexSettings.value ? indexDraftErrors(indexSettings.value, indexDraft.value) : {},
+)
 
 const optionFields = computed(() => {
   const copy = sourcePresentation(sourceType.value).fields ?? {}
   return Object.entries(configSchema.value)
-    .filter(([name, prop]) => Array.isArray(prop.enum) && !(name in credentials.value))
+    .filter(
+      ([name, prop]) =>
+        Array.isArray(prop.enum) && prop.section !== 'index' && !(name in credentials.value),
+    )
     .map(([name, prop]) => ({
       name,
       label: copy[name]?.label ?? prop.title ?? name,
@@ -238,10 +257,14 @@ const optionFields = computed(() => {
 const loadConfigSchema = async () => {
   configSchema.value = {}
   optionValues.value = {}
+  indexSettings.value = null
+  indexDraft.value = {}
   try {
     const type = await datasetsApi.getType(sourceType.value)
     const properties = type.config_schema?.properties ?? {}
     configSchema.value = properties
+    indexSettings.value = indexSchema(properties)
+    if (indexSettings.value) indexDraft.value = initialIndexDraft(indexSettings.value)
     const defaults: Record<string, string> = {}
     for (const [name, prop] of Object.entries(properties)) {
       if (Array.isArray(prop.enum) && prop.default !== undefined) {
@@ -263,6 +286,8 @@ const datasetConfiguration = computed<Record<string, unknown>>(() => {
     if (raw === undefined) continue
     config[field.name] = field.isNumeric ? Number(raw) : raw
   }
+  if (indexSettings.value)
+    Object.assign(config, indexConfiguration(indexSettings.value, indexDraft.value))
   return config
 })
 
@@ -290,6 +315,7 @@ const isOpen = computed({
 
 const isFormValid = computed(() => {
   if (isCreating.value) return false
+  if (Object.keys(indexErrors.value).length > 0) return false
   return formData.value.name.trim() !== '' && formData.value.selectedFiles.length > 0
 })
 

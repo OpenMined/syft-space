@@ -119,6 +119,17 @@ class SourceScanner:
             await self._cancel_task(dataset.id)
             await self.start(dataset)
 
+    async def pause(self, dataset_id: UUID) -> bool:
+        """Cancel a dataset's stream without touching its jobs.
+
+        Returns whether a stream was running.
+        """
+        lock = self._task_locks.setdefault(dataset_id, asyncio.Lock())
+        async with lock:
+            running = dataset_id in self._source_tasks
+            await self._cancel_task(dataset_id)
+            return running
+
     async def stop(self, dataset_id: UUID) -> int:
         lock = self._task_locks.setdefault(dataset_id, asyncio.Lock())
         async with lock:

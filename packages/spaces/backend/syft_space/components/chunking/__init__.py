@@ -9,6 +9,7 @@ in-process docling or a remote docling-serve instance
 from syft_space.components.chunking.chunker import (
     IMAGE_ENDPOINT_PREFIX,
     PAGE_IMAGES_BASE_DIR,
+    ChunkingSpec,
     DoclingBackend,
     DocumentChunker,
     build_image_urls,
@@ -17,6 +18,7 @@ from syft_space.components.chunking.chunker import (
 __all__ = [
     "IMAGE_ENDPOINT_PREFIX",
     "PAGE_IMAGES_BASE_DIR",
+    "ChunkingSpec",
     "DoclingBackend",
     "DocumentChunker",
     "build_image_urls",

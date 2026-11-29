@@ -13,16 +13,29 @@ from typing import Any, Final
 
 __all__ = [
     "EDITABLE",
+    "SECTION",
     "VISIBILITY",
+    "Section",
     "Visibility",
     "cfg_flags",
     "editable_fields",
+    "fields_in_section",
     "fields_with_visibility",
 ]
 
 # Schema keys the flags are printed under.
 EDITABLE: Final = "editable"
 VISIBILITY: Final = "visibility"
+SECTION: Final = "section"
+
+
+class Section(StrEnum):
+    """How an edit to a field takes effect; passed as ``section=``."""
+
+    # Shapes what is stored: a change waits for a re-ingest of every item.
+    INDEX = "index"
+    # Read per query: a change applies to the next search.
+    SEARCH = "search"
 
 
 class Visibility(StrEnum):
@@ -58,6 +71,11 @@ def cfg_flags(
 def editable_fields(schema: dict[str, Any]) -> list[str]:
     """Property keys flagged editable, as the schema prints them."""
     return _fields_where(schema, EDITABLE, True)
+
+
+def fields_in_section(schema: dict[str, Any], section: Section) -> list[str]:
+    """Property keys flagged with ``section``, as the schema prints them."""
+    return _fields_where(schema, SECTION, section.value)
 
 
 def fields_with_visibility(schema: dict[str, Any], visibility: Visibility) -> list[str]:

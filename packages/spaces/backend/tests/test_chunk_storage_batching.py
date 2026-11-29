@@ -8,6 +8,8 @@ batches.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from syft_space.components.vector_stores.chromadb_local.chromadb_vector_store import (
     _ADD_BATCH_SIZE,
     ChromaDBLocalVectorStore,
@@ -54,6 +56,7 @@ def _chunks(n: int) -> list[dict]:
 async def _store(n: int) -> _FakeCollection:
     # Bypass __init__ (no ChromaDB/ONNX); stub the embedder.
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
+    store.config = SimpleNamespace(collection_name="t", hybrid_mode="off")
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
     coll = _FakeCollection()
     await store._store_chunks(coll, _chunks(n))

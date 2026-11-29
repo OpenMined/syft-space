@@ -485,6 +485,16 @@ describe('web search settings', () => {
     expect(buildRequest(target, form, KEYS).instrument).toMatchObject({ quality_check: false })
   })
 
+  it('keeps the search measurement off unless switched on', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect(form.retrievalEval).toBe(false)
+    form.retrievalEval = true
+    expect(buildRequest(target, form, KEYS).instrument).toMatchObject({ retrieval_eval: true })
+    const on = makeTarget({ instrument: { retrieval_eval: true } })
+    expect(formFromTarget(on, KEYS).retrievalEval).toBe(true)
+  })
+
   it('clears the web check judge back to Judge 1', () => {
     const target = makeTarget({ instrument: { filter_judge_model: 'openai/gpt-5.1' } })
     const form = formFromTarget(target, KEYS)

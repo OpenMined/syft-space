@@ -14,6 +14,7 @@ import type {
   ConnectionHealth,
   DatasetTypeInfoResponse,
   FilterSchema,
+  WordIndexStatus,
 } from '../types'
 
 export const datasetsApi = {
@@ -69,6 +70,23 @@ export const datasetsApi = {
 
   update: async (name: string, dataset: UpdateDatasetRequest): Promise<DatasetResponse> => {
     const response = await apiClient.patch<DatasetResponse>(`/datasets/${name}`, dataset)
+    return response.data
+  },
+
+  // Rebuilds the index with the pending (or current) index settings.
+  reingest: async (name: string): Promise<DatasetResponse> => {
+    const response = await apiClient.post<DatasetResponse>(`/datasets/${name}/reingest`)
+    return response.data
+  },
+
+  // The word index hybrid search reads, and a build of it from stored chunks.
+  wordIndex: async (name: string): Promise<WordIndexStatus> => {
+    const response = await apiClient.get<WordIndexStatus>(`/datasets/${name}/word-index`)
+    return response.data
+  },
+
+  buildWordIndex: async (name: string): Promise<WordIndexStatus> => {
+    const response = await apiClient.post<WordIndexStatus>(`/datasets/${name}/word-index/build`)
     return response.data
   },
 

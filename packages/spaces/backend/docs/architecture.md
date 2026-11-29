@@ -155,7 +155,9 @@ in this order (shutdown is the reverse):
    ChromaDB subprocess) and re-discovers them after restart from persisted state.
 3. **LocalFileWatcher** — owns the shared filesystem observer.
 4. **IngestionManager** — the background worker that ingests watched files
-   (waits for provisioners to be ready via a coordination event).
+   (waits for provisioners to be ready via a coordination event). It also
+   drives [re-ingests](dataset-types/README.md#re-ingest) to their swap and
+   resumes them after a restart.
 5. **EndpointHeartbeatManager** — periodically reports published-endpoint health
    to marketplaces.
 

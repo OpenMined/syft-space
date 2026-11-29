@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -108,6 +109,66 @@ def ask_endpoint(
         "latency": time.time() - started,
         "failed": False,
     }
+
+
+@dataclass(frozen=True)
+class SearchReply:
+    """One search of the endpoint: the documents in its order, or why none.
+
+    ``error`` set means the search did not happen (HTTP error, timeout, a
+    search error the Space reported, no references in the reply): never a
+    miss.
+    """
+
+    documents: list[dict[str, Any]]
+    latency: float
+    error: str = ""
+
+
+def search_endpoint(
+    space: SpaceConfig,
+    query: str,
+    *,
+    limit: int,
+    similarity_threshold: float,
+    timeout: float = 300.0,
+) -> SearchReply:
+    """Search the endpoint the way a consumer's query does, through preview.
+
+    The answer is held to ``RETRIEVAL_ONLY_TOKENS``: only the references are
+    read. On a ``both`` endpoint the latency still includes that one-token
+    generation; on ``raw`` it is the search alone.
+    """
+    started = time.time()
+    headers = {"Authorization": f"Bearer {space.token}"} if space.token else None
+    try:
+        resp = httpx.post(
+            f"{space.url}/api/v1/endpoints/{space.endpoint}/preview",
+            json={
+                "messages": query,
+                "limit": limit,
+                "similarity_threshold": similarity_threshold,
+                "max_tokens": RETRIEVAL_ONLY_TOKENS,
+            },
+            headers=headers,
+            timeout=timeout,
+        )
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        return SearchReply([], time.time() - started, f"{type(exc).__name__}: {exc}")
+    latency = time.time() - started
+    if resp.status_code >= 400:
+        return SearchReply([], latency, f"HTTP {resp.status_code}: {resp.text[:300]}")
+    try:
+        data = resp.json()
+    except ValueError:
+        return SearchReply([], latency, "the reply is not JSON")
+    if data.get("search_error"):
+        return SearchReply([], latency, str(data["search_error"]))
+    references = data.get("references")
+    if not isinstance(references, dict):
+        # A summary endpoint strips its references; a dataset-less one has none.
+        return SearchReply([], latency, "the reply carries no references")
+    return SearchReply(list(references.get("documents") or []), latency)
 
 
 def endpoint_retriever(

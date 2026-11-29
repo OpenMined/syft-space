@@ -215,13 +215,19 @@ for retrieval quality on any dataset of the same corpus:
   article's chunk texts in `chunk_index` order, chunk overlap cut off,
   concatenated, NFKC, every whitespace character removed; front matter is
   not part of it. Equal across chunkings of the same text, so a dataset's
-  copy of the file can be checked for change.
+  copy of the file can be checked for change: the Space writes the same
+  fingerprint into each chunk at ingest and returns it per file from
+  `POST /api/v1/endpoints/{slug}/files/check` (`runs/space_profile.py`:
+  `check_files`, `article_status` → `present` / `missing` / `changed`).
+  `tests/fixtures/content_fingerprint_vectors.json`, shared with the Space,
+  pins both implementations to one output.
 - `evidence` — per thing the answer rests on (`role`: `answer`, `claim`,
   `hop`, `key_fact`, `correction`), the whole sentences of the source text
   that hold it, verbatim (`passages`). Found as written (`match: exact`:
   masked sentences, MCQ options, the "two truths, one lie" detail), else by
   content words (`overlap`, at least 60% of them, up to 3 sentences). Not
-  located → `match: none`, no passages.
+  located → `match: none`, no passages. A retrieved chunk holds a passage by
+  the rule of [retrieval-metrics.md](retrieval-metrics.md).
 - `control: true` on control kinds: `unanswerable_property` has no
   evidence; `false_premise` has its corrections.
 
@@ -363,7 +369,8 @@ flowchart TB
     CTRL -- "answer" --> R2{"grounding of the gold answer<br/><i>validate.py</i>"}
     CTRL -- "abstain / correct premise" --> R3{"retrieval gate<br/><i>control.py</i>"}
     R2 -- "not grounded" --> REJ2["rejected"]
-    R2 -- "grounded" --> AR{"archive check<br/><i>control.py</i><br/>(when retrieval is available)"}
+    R2 -- "grounded" --> RE["retrieval_eval<br/><i>runs/retrieval_eval.py</i><br/>(when on; decides nothing)"]
+    RE --> AR{"archive check<br/><i>control.py</i><br/>(when retrieval is available)"}
     AR -- "answer not found" --> REJA["rejected: not_answerable"]
     AR -- "another chunk contradicts it" --> REJC["rejected: corpus_contradiction"]
     AR -- "check failed" --> PEND
@@ -412,6 +419,22 @@ Where the gold answer must differ from the text, the listed claims in
 `meta.claims` are checked instead, each by the same rule, and more than half
 must pass: the two true statements of `two_truths_one_lie`, the hop facts of
 `multihop_synthesis`, the key facts of `tiered_explanation`.
+
+### Retrieval measurement
+
+With `retrieval_eval` on (setting, the *Measure search quality* box on *Write
+questions*, `--retrieval-eval` on `filter` and `cycle`), each grounded
+non-control pair with gold (`meta.gold`) is searched on the endpoint before
+the archive check, so a pair the archive check rejects is measured too. It
+runs in the build's streaming checks and in the filter pass, once per pair
+per run; it decides nothing and calls no model.
+
+The search is the search comparison's: the file check for the article status
+(`article_missing`, `article_changed`; when the endpoint has no file check,
+every pair is searched and the eval records why), then `/preview` at depth 20,
+threshold 0, within `endpoint_concurrency`. A failed search is
+`search_error`, never a miss. Rows, summary and history:
+[retrieval-metrics.md](retrieval-metrics.md#inside-a-run-retrieval_eval).
 
 ### The archive check
 
@@ -547,6 +570,7 @@ model", and `evaluate`/`freeze` report that no question passed.
 | `manual_status_priority` | `filter` | Whether the web check can override a hand-set status |
 | `web_search_generator` | `false` | The generator searches the web (OpenRouter models) |
 | `entity_check` | `true` | Reject questions whose subject the question alone does not identify |
+| `retrieval_eval` | `false` | Measure the endpoint's search on each new question before the archive check |
 
 ```bash
 uv run syft-benchmark settings set disabled_generators '["multihop_synthesis","tiered_explanation"]'

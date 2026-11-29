@@ -44,7 +44,7 @@ async def _ingested_metadata(source_file: IngestFile) -> dict:
     datasets.get_by_id = AsyncMock(return_value=dataset)
     jobs = AsyncMock()
     factory = Mock()
-    factory.build = Mock(return_value=dataset_type)
+    factory.build_for_ingest = Mock(return_value=dataset_type)
     processor = JobProcessor(datasets, jobs, factory)
 
     job = SimpleNamespace(

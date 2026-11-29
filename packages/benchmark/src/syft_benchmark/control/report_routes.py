@@ -44,6 +44,7 @@ from syft_benchmark.report import (
     filter_view,
     job_params,
     pair_calls,
+    retrieval_view,
     run_questions,
     run_view,
     text_view,
@@ -259,6 +260,7 @@ def get_run(job_id: str, auth: ConsoleGuard) -> dict[str, Any]:
         report = run_view.report_part(
             session, job, configured=lambda: target_panel(target, auth.settings)
         )
+        report["retrieval"] = retrieval_view.job_block(session, job.id)
         if combined_view.is_combined(job):
             return _combined_report(session, auth, job, report)
         build_only = not _has_runs(session, [job.id])

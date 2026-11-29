@@ -1,0 +1,138 @@
+{
+  "scheme": "sha256-nfkc-nows",
+  "note": "Shared by syft-space (tests/fixtures) and the benchmark (tests/fixtures); keep the two copies identical.",
+  "vectors": [
+    {
+      "name": "plain chunks",
+      "chunks": [
+        {
+          "text": "The Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {}
+        },
+        {
+          "text": "Repairs start in April and should take 18 months.\nLocal fishermen welcomed it.",
+          "metadata": {}
+        }
+      ],
+      "expected": "805e463dba3c3903212d850ea7244c4a6f29c4ef24b7581ad64020245520329d"
+    },
+    {
+      "name": "overlap prefix cut",
+      "chunks": [
+        {
+          "text": "The Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {}
+        },
+        {
+          "text": "said the work would cost $4.2 million.\nRepairs start in April and should take 18 months.\nLocal fishermen welcomed it.",
+          "metadata": {}
+        }
+      ],
+      "expected": "805e463dba3c3903212d850ea7244c4a6f29c4ef24b7581ad64020245520329d"
+    },
+    {
+      "name": "header left in chunk 0",
+      "chunks": [
+        {
+          "text": "---\ntitle: \"Lighthouse\"\nsource: \"Gazette\"\npublished_date: 2026-03-03\n---\n\nThe Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {}
+        },
+        {
+          "text": "Repairs start in April and should take 18 months.\nLocal fishermen welcomed it.",
+          "metadata": {}
+        }
+      ],
+      "expected": "805e463dba3c3903212d850ea7244c4a6f29c4ef24b7581ad64020245520329d"
+    },
+    {
+      "name": "header lifted into doc_ metadata keeps chunk 0 as is",
+      "chunks": [
+        {
+          "text": "Title: a line that looks like a header\nThe Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {
+            "doc_title": "Lighthouse",
+            "doc_id": "d1"
+          }
+        },
+        {
+          "text": "Repairs start in April and should take 18 months.\nLocal fishermen welcomed it.",
+          "metadata": {
+            "doc_title": "Lighthouse",
+            "doc_id": "d1"
+          }
+        }
+      ],
+      "expected": "46ee424ecb86a9af17da5afe1fb4f9be7e28b98f43905cd5be4c5cfdaa92d1d8"
+    },
+    {
+      "name": "list-valued doc_ key counts as lifted",
+      "chunks": [
+        {
+          "text": "tags: kept\nThe Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {
+            "doc_tags": [
+              "harbour",
+              "council"
+            ]
+          }
+        }
+      ],
+      "expected": "5ba1e4484251c28e23d403ed85d8babdb3d71afd2b3ecb67e86657ce8bacecc8"
+    },
+    {
+      "name": "empty doc_ value is not a lifted header",
+      "chunks": [
+        {
+          "text": "url: https://example.org/a\nThe Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {
+            "doc_url": "",
+            "doc_id": "d1"
+          }
+        }
+      ],
+      "expected": "3ee949805ccf504b4f44f1d598bb2d671c8e0109dd0458b224246899696a2c8c"
+    },
+    {
+      "name": "NFKC and whitespace",
+      "chunks": [
+        {
+          "text": "La ﬁesta del　２０２６ — «Montevideo»\tcafé",
+          "metadata": {}
+        },
+        {
+          "text": "café de\r\n la esquina",
+          "metadata": {}
+        }
+      ],
+      "expected": "83a11d5a119b5e66ac6d744d93ea6e2133771ad08bd0a4660fed2999d9d61ebc"
+    },
+    {
+      "name": "chunks out of index order",
+      "chunks": [
+        {
+          "text": "Repairs start in April and should take 18 months.\nLocal fishermen welcomed it.",
+          "metadata": {
+            "chunk_index": 1
+          }
+        },
+        {
+          "text": "The Harbourton council voted 7 to 2 on March 3, 2026 to restore the old lighthouse. Mayor Ana Ruiz said the work would cost $4.2 million.",
+          "metadata": {
+            "chunk_index": 0
+          }
+        }
+      ],
+      "expected": "805e463dba3c3903212d850ea7244c4a6f29c4ef24b7581ad64020245520329d"
+    },
+    {
+      "name": "empty document text",
+      "chunks": [
+        {
+          "text": "",
+          "metadata": {}
+        }
+      ],
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

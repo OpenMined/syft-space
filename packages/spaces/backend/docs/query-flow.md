@@ -100,9 +100,12 @@ Branches on `endpoint.response_type`:
 
 - **Search** uses the dataset type (its bound vector store) to return scored
   documents `{ document_id, content, metadata, score }` for the last user
-  message, honoring `similarity_threshold` and `limit`.
+  message, honoring `similarity_threshold` and `limit`. A ChromaDB dataset
+  with hybrid search also runs a word match and fuses both rankings; the
+  threshold then filters only the vector side and `score` is the fused rank
+  score ([Hybrid search](dataset-types/README.md#hybrid-search)).
 - **A failed search** is not an empty one. A store that fails softly (ChromaDB:
-  e.g. a dimension mismatch after an embedding-model change, a missing
+  e.g. a collection embedded with another model than the dataset's, a missing
   collection) is logged at error level and the query still answers `200`, with
   no documents and the reason in `search_error`; in `both`/`summary` the model
   answers without context. A store that raises (Weaviate) is logged with the

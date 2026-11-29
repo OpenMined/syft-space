@@ -454,6 +454,19 @@ def build_benchmark_routes(handler: BenchmarkHandler) -> APIRouter:
             handler.add_combined_members(tenant, slug, job_id, body.model_dump())
         )
 
+    @router.get("/endpoints/{slug}/report/retrieval-history")
+    async def get_retrieval_history(
+        slug: str,
+        request: Request,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: BenchmarkHandler = Depends(get_handler),
+    ) -> dict:
+        """The endpoint's search quality, one point per run that measured it
+        (``retrieval_eval``), oldest first. Query passed through."""
+        return await handler.get_retrieval_history(
+            tenant, slug, dict(request.query_params)
+        )
+
     @router.get("/endpoints/{slug}/report/runs/{job_id}")
     async def get_report_run(
         slug: str,
@@ -607,6 +620,51 @@ def build_benchmark_routes(handler: BenchmarkHandler) -> APIRouter:
         """The run's Excel export, streamed."""
         body, headers = await handler.stream_run_export(tenant, slug, job_id)
         return StreamingResponse(body, **_file_meta(headers, XLSX))
+
+    # --- test sets of this endpoint's questions ----------------------------
+
+    @router.get("/endpoints/{slug}/test-sets")
+    async def list_test_sets(
+        slug: str,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: BenchmarkHandler = Depends(get_handler),
+    ) -> list[dict]:
+        """Test sets taken from this endpoint's questions."""
+        return await handler.list_test_sets(tenant, slug)
+
+    @router.get("/endpoints/{slug}/test-sets/{set_id}")
+    async def get_test_set(
+        slug: str,
+        set_id: str,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: BenchmarkHandler = Depends(get_handler),
+    ) -> dict:
+        """One test set with its items and their gold."""
+        return await handler.get_test_set(tenant, slug, set_id)
+
+    @router.post("/endpoints/{slug}/test-sets", status_code=status.HTTP_201_CREATED)
+    async def create_test_set(
+        slug: str,
+        body: dict,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: BenchmarkHandler = Depends(get_handler),
+    ) -> dict:
+        """Freeze this endpoint's questions into a test set: ``{name, jobs,
+        statuses, kinds, created_from, created_to, exclude, derive_evidence,
+        version, corpus, notes}``; 409 when the name and version exist."""
+        return await handler.create_test_set(tenant, slug, body)
+
+    @router.delete(
+        "/endpoints/{slug}/test-sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def delete_test_set(
+        slug: str,
+        set_id: str,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: BenchmarkHandler = Depends(get_handler),
+    ) -> None:
+        """Delete a test set; 409 while something refers to it."""
+        await handler.delete_test_set(tenant, slug, set_id)
 
     @router.get("/endpoints/{slug}/jobs", response_model=list[JobResponse])
     async def list_jobs(

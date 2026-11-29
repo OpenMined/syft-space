@@ -30,7 +30,9 @@ from syft_space.components.datasets.selection_repository import (
 )
 from syft_space.components.ingestion.entities import IngestionJob, IngestionJobStatus
 from syft_space.components.ingestion.factory import DatasetTypeFactory
+from syft_space.components.ingestion.index_locks import IndexLocks
 from syft_space.components.ingestion.job_processor import JobProcessor
+from syft_space.components.ingestion.reingest import Reingester
 from syft_space.components.ingestion.repository import IngestionJobRepository
 from syft_space.components.ingestion.scanner import SourceScanner
 from syft_space.components.shared.lifecycle import LifecycleService
@@ -61,8 +63,17 @@ class IngestionManager(LifecycleService):
             selection_repository,
             self._factory,
         )
+        self._index_locks = IndexLocks()
         self._job_processor = JobProcessor(
-            dataset_repository, ingestion_repository, self._factory
+            dataset_repository, ingestion_repository, self._factory, self._index_locks
+        )
+        self.reingester = Reingester(
+            dataset_repository,
+            ingestion_repository,
+            self._factory,
+            self._scanner,
+            self._job_processor,
+            self._index_locks,
         )
 
         # Shared coordination state (owned here, bound into the collaborators).
@@ -106,6 +117,7 @@ class IngestionManager(LifecycleService):
             logger.info(f"Re-queued {requeued} orphaned in-progress ingestion jobs")
 
         self._job_processor.start()
+        self.reingester.start_monitor(self._provisioner_ready_event)
         self._startup_init_task = asyncio.create_task(
             self._start_existing_dataset_tasks(),
             name="IngestionStartupInit",
@@ -145,6 +157,8 @@ class IngestionManager(LifecycleService):
             self._shutdown_event.set()
         # Wake the job processor so its loop observes the shutdown flag.
         self._job_processor.notify()
+
+        await self.reingester.stop()
 
         # Cancel and await every per-dataset source consumer.
         await self._scanner.stop_all()

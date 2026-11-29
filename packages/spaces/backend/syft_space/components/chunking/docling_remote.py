@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from syft_space.components.chunking.chunker import (
+    ChunkingSpec,
     _extract_pictures_and_chunks,
     _get_pdf_page_count,
 )
@@ -40,6 +41,7 @@ class RemoteDoclingBackend:
         images_dir: Path,
         doc_id: str,
         get_chunker: Callable[[], Any],
+        chunking: ChunkingSpec | None = None,
     ) -> list[dict[str, Any]]:
         """Convert ``file`` into chunk dicts, saving pictures to ``images_dir``."""
         from docling.exceptions import ConversionError

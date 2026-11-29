@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
+from syft_space.components.datasets.reingest_state import ReingestState
 from syft_space.components.ingestion.entities import IngestionJobStatus
 from syft_space.components.ingestion.manager import IngestionManager
 from syft_space.components.ingestion.schemas import (
@@ -183,6 +184,14 @@ class IngestionHandler:
             Stop ingestion response
         """
         dataset = await self._get_dataset_or_404(dataset_id, tenant)
+
+        if dataset.reingest_state == ReingestState.REINGESTING.value:
+            # Stopping cancels the queued jobs, and the build would then be
+            # swapped in without them.
+            raise HTTPException(
+                status_code=409,
+                detail=f"A re-ingest of '{dataset.name}' is running",
+            )
 
         if not self.ingestion_manager.is_watching(dataset.id):
             return StopIngestionResponse(

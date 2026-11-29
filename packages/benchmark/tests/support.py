@@ -24,6 +24,7 @@ from syft_benchmark.db.models import (
     ProcessedUnit,
     QaPair,
     Result,
+    RetrievalEval,
     Run,
     RunAggregate,
     Target,
@@ -42,7 +43,8 @@ def wipe(
 ) -> None:
     """Delete what the tests wrote under these Space/target keys and job ids.
 
-    Children first: verdicts, runs, pairs, processed units, then the job rows
+    Children first: verdicts, runs, pairs, processed units, retrieval evals
+    (their rows cascade), then the job rows
     (by target or by id) with their aggregates and writer calls, then the
     targets. ``settings`` also clears the installation row and every stored
     credential, and drops the store's cache that would answer from them.
@@ -53,6 +55,7 @@ def wipe(
             session.execute(delete(Run).where(Run.space.in_(keys)))
             session.execute(delete(QaPair).where(QaPair.space.in_(keys)))
             session.execute(delete(ProcessedUnit).where(ProcessedUnit.space.in_(keys)))
+            session.execute(delete(RetrievalEval).where(RetrievalEval.target.in_(keys)))
         if jobs:
             session.execute(delete(WriterCall).where(WriterCall.job_id.in_(jobs)))
             session.execute(delete(RunAggregate).where(RunAggregate.job_id.in_(jobs)))

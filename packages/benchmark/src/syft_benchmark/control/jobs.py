@@ -21,7 +21,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from syft_benchmark.config import JobKind, JobPhase, JobState, Settings, SpaceConfig
-from syft_benchmark.control import combined, reask
+from syft_benchmark.control import combined, comparisons, reask
 from syft_benchmark.control.check import resolve_documents
 from syft_benchmark.control.compose import merge, settings_for
 from syft_benchmark.control.schemas import (
@@ -45,7 +45,8 @@ from syft_benchmark.db.session import session_scope
 from syft_benchmark.generation import decisions, filter_and_rotate
 from syft_benchmark.llm.cost import CostMeter, cost_meter, meter_for, openrouter_spend
 from syft_benchmark.report import job_params, run_view
-from syft_benchmark.runs import endpoint_retriever, judge_pending
+from syft_benchmark.runs import comparison as comparison_runner
+from syft_benchmark.runs import endpoint_retriever, judge_pending, space_profile
 from syft_benchmark.runs.parallel import OWNER_STOP, Progress
 from syft_benchmark.runs.timing import CallClock, JobClock, PassTime
 from syft_benchmark.scheduler import Measured, PassProblem, measure
@@ -76,6 +77,9 @@ NOTHING_GENERATED = "nothing_generated"
 OVER_BUDGET = job_params.OVER_BUDGET
 DOCUMENTS_NOT_FOUND = "documents_not_found"
 REASK_REFUSED = "reask_refused"
+SEARCH_ERRORS = "search_errors"
+TARGET_FAILED = "target_failed"
+COMPARISON_GONE = "comparison_gone"
 
 # How many recent jobs a target's history shows: enough to see that yesterday's
 # measurement failed.
@@ -461,6 +465,8 @@ def execute(job_id: str, settings: Settings | None = None) -> None:
     """
     try:
         conf = store.apply(settings if settings is not None else Settings())
+        if _run_comparison(job_id, conf):
+            return
         with session_scope(conf) as session:
             job = session.get(Job, job_id)
             if job is None or job.state != JobState.QUEUED.value:
@@ -516,6 +522,104 @@ def execute(job_id: str, settings: Settings | None = None) -> None:
         _finish(job_id, JobState.FAILED, error=str(exc), settings=settings)
 
 
+class _ComparisonProgress:
+    """A search comparison's progress in the job's row: a pass per target,
+    a step per question searched."""
+
+    def __init__(self, reporter: Reporter) -> None:
+        self.reporter = reporter
+        self._progress = Progress(total=0)
+        self._tick: Callable[[Progress], None] = lambda _: None
+
+    def target_started(self, index: int, key: str, questions: int) -> None:
+        self.reporter.pass_started(index, "", "", key)
+        self._progress = Progress(total=questions, label=key)
+        self._tick = self.reporter.watcher(key)
+        self._tick(self._progress)
+
+    def question_done(self, key: str, done: int, total: int) -> None:
+        self._progress.done = done
+        self._tick(self._progress)
+
+    def target_done(self, index: int, key: str) -> None:
+        self.reporter.pass_done(index, key)
+
+    def stop_requested(self) -> bool:
+        return self.reporter.stop_requested()
+
+
+def _run_comparison(job_id: str, conf: Settings) -> bool:
+    """Carry out a queued search comparison job; False — not one."""
+    with session_scope(conf) as session:
+        job = session.get(Job, job_id)
+        if (
+            job is None
+            or job.kind != JobKind.COMPARISON.value
+            or job.state != JobState.QUEUED.value
+        ):
+            return False
+        job.state = JobState.RUNNING.value
+        job.started_at = datetime.now(UTC)
+        row = comparisons.of_job(session, job_id)
+        if row is None:
+            comparison_id = ""
+            targets: list[comparison_runner.Endpoint] = []
+        else:
+            comparison_id = row.id
+            targets = comparisons.endpoints(session, row, conf)
+    if not comparison_id:
+        _finish(job_id, JobState.FAILED, error=COMPARISON_GONE, settings=conf)
+        return True
+    reporter = Reporter(job_id, conf)
+    try:
+        _execute_comparison(job_id, comparison_id, targets, reporter)
+    finally:
+        _record_timing(job_id, reporter, conf)
+    return True
+
+
+def _execute_comparison(
+    job_id: str,
+    comparison_id: str,
+    targets: list[comparison_runner.Endpoint],
+    reporter: Reporter,
+) -> None:
+    """Search the test set on every target; no model, no judge, no cost.
+
+    Partial when a target could not be measured or a search failed; failed
+    when no target could be.
+    """
+    conf = reporter.settings
+    reporter.planned(len(targets))
+    reporter.phase(JobPhase.EVALUATE)
+    outcome = comparison_runner.run(
+        comparison_id, targets, conf, _ComparisonProgress(reporter)
+    )
+    failures = [
+        _with_sample(TARGET_FAILED, f"{key}: {error}")
+        for key, error in outcome.target_errors.items()
+    ]
+    if outcome.search_errors:
+        counts = ", ".join(f"{k} {n}" for k, n in outcome.search_errors.items())
+        failures.append(
+            _with_sample(
+                SEARCH_ERRORS,
+                f"{counts} (not misses); first: {outcome.first_search_error}",
+            )
+        )
+    if targets and len(outcome.target_errors) == len(targets):
+        state = JobState.FAILED
+    else:
+        state = _end_state(reporter, failed=bool(failures))
+    _finish(
+        job_id,
+        state,
+        error="; ".join(failures),
+        message=f"{outcome.measured} searches measured on {len(targets)} targets",
+        settings=conf,
+    )
+
+
 def _execute_pipeline(
     job_id: str,
     space: SpaceConfig,
@@ -543,12 +647,18 @@ def _execute_pipeline(
     ]
     if extra:
         node_conf = merge(node_conf, *extra)
+    # None means "yes" — the ordinary shape of a launch that measures. False
+    # is for a launch that only wants the question set refreshed: the runs
+    # below describe an evaluation that did not happen and have no business
+    # existing for this one; nor has a search profile.
+    want_evaluate = request.evaluate if request.evaluate is not None else True
     _snapshot(
         job_id,
         {
             **job_params.judging_snapshot(node_conf),
             **job_params.dataset_snapshot(node_conf, scoped=bool(request.documents)),
             **job_params.fingerprint(node_conf),
+            **(space_profile.profile_snapshot(space) if want_evaluate else {}),
         },
         base_settings,
     )
@@ -570,12 +680,6 @@ def _execute_pipeline(
             )
             return
         doc_ids = frozenset(found.values())
-
-    # None means "yes" — the ordinary shape of a launch that measures. False
-    # is for a launch that only wants the question set refreshed: the runs
-    # below describe an evaluation that did not happen and have no business
-    # existing for this one.
-    want_evaluate = request.evaluate if request.evaluate is not None else True
 
     reporter.max_usd = node_conf.max_job_usd
     done = measure(
@@ -711,6 +815,7 @@ def _execute_reask(
             **job_params.judging_snapshot(conf),
             job_params.SETTINGS_SNAPSHOT: snapshot,
             job_params.SETTINGS_HASH: found.settings_hash,
+            **space_profile.profile_snapshot(space),
         },
         base_settings,
     )

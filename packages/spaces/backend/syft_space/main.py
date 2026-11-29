@@ -38,6 +38,10 @@ from syft_space.components.benchmarks.repository import (
     BenchmarkTargetRepository,
 )
 from syft_space.components.benchmarks.routes import build_benchmark_routes
+from syft_space.components.benchmarks.search_quality import SearchQuality
+from syft_space.components.benchmarks.search_quality_routes import (
+    build_search_quality_routes,
+)
 
 # Import explicit registration functions
 from syft_space.components.dataset_types import (
@@ -82,6 +86,11 @@ from syft_space.components.endpoints.routes import build_endpoint_routes
 # Import feedback components
 from syft_space.components.feedback.handlers import FeedbackHandler
 from syft_space.components.feedback.routes import build_feedback_routes
+from syft_space.components.hybrid_index.handlers import (
+    HybridIndexHandler,
+    HybridIndexWarmer,
+)
+from syft_space.components.hybrid_index.routes import build_hybrid_index_routes
 
 # Import ingestion components
 from syft_space.components.ingestion.handlers import IngestionHandler
@@ -124,6 +133,8 @@ from syft_space.components.policy_types.rate_limit.limiter import (
     set_storage as set_rate_limit_storage,
 )
 from syft_space.components.policy_types.registry import POLICY_TYPE_REGISTRY
+from syft_space.components.search_profile.handlers import SearchProfileHandler
+from syft_space.components.search_profile.routes import build_search_profile_routes
 from syft_space.components.settings.handlers import SettingsHandler
 
 # Import settings components
@@ -539,7 +550,11 @@ dataset_handler = DatasetHandler(
     provisioner_state_repository,
     endpoint_repository=endpoint_repository,
     selection_repository=dataset_selection_repository,
-    configuration_listeners=[ingestion_manager, ClientCacheEvictor()],
+    configuration_listeners=[
+        ingestion_manager,
+        ClientCacheEvictor(),
+        HybridIndexWarmer(),
+    ],
 )
 model_handler = ModelHandler(MODEL_TYPE_REGISTRY, model_repository)
 capability_checker = CapabilityChecker(
@@ -742,6 +757,12 @@ benchmark_handler = BenchmarkHandler(
     settings_repository=settings_repository,
 )
 
+search_profile_handler = SearchProfileHandler(
+    endpoint_repository=endpoint_repository,
+    dataset_repository=dataset_repository,
+    dataset_registry=DATASET_TYPE_REGISTRY,
+)
+
 # Initialize ingestion handler
 ingestion_handler = IngestionHandler(
     ingestion_manager=ingestion_manager,
@@ -786,6 +807,16 @@ router.include_router(build_marketplace_routes(marketplace_handler))
 router.include_router(build_settings_routes(settings_handler))
 if app_settings.benchmark_enabled:
     router.include_router(build_benchmark_routes(benchmark_handler))
+    router.include_router(
+        build_search_quality_routes(SearchQuality(benchmark_handler)),
+        prefix="/benchmarks",
+    )
+router.include_router(build_search_profile_routes(search_profile_handler))
+router.include_router(
+    build_hybrid_index_routes(
+        HybridIndexHandler(dataset_repository, DATASET_TYPE_REGISTRY)
+    )
+)
 router.include_router(build_feedback_routes(feedback_handler))
 router.include_router(build_wallet_routes(wallet_handler))
 router.include_router(

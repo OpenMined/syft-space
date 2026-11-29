@@ -4,8 +4,10 @@ Screens the ``pending`` pairs only, as its own pass over the stored rows: an
 ``active`` or ``rejected`` verdict stands until ``override_status`` overturns
 it. Four checks: grounding (``validate.py``), the archive check
 (``control.gate_answerable``), the control gate (``control.py``) and the web
-check (``web_check.py``). The corpus is never read (invariant 1): retrieval
-goes through an injected ``retrieve`` callable.
+check (``web_check.py``). Between grounding and the archive check an
+ordinary pair is handed to ``measure``, the ``retrieval_eval`` stage
+(``runs/retrieval_eval.py``), which decides nothing. The corpus is never read
+(invariant 1): retrieval goes through injected callables.
 """
 
 from __future__ import annotations
@@ -90,6 +92,22 @@ _OPTION_LETTER = re.compile(r"^[A-Z]\)\s*")
 # Statuses that carry no status_reason.
 _IN_PLAY = frozenset({PairStatus.PENDING, PairStatus.ACTIVE})
 
+# The retrieval_eval stage: records the endpoint's search on a pair.
+type Measure = Callable[[QaPair], None]
+
+
+def _gated(measure: Measure | None, gate: threading.BoundedSemaphore) -> Measure | None:
+    """``measure`` within the endpoint's share of requests in flight."""
+    if measure is None:
+        return None
+    inner = measure
+
+    def call(row: QaPair) -> None:
+        with gate:
+            inner(row)
+
+    return call
+
 
 @dataclass(slots=True)
 class FilterSummary:
@@ -159,6 +177,7 @@ def _screen_pair(
     gate: Retriever | None,
     conf: Settings,
     judge: Provider,
+    measure: Measure | None = None,
 ) -> tuple[PairStatus, StatusReason | None, str, dict[str, Any]]:
     """The verdict on one pending pair, why, and what to fold into its ``meta``.
 
@@ -178,6 +197,10 @@ def _screen_pair(
         )
         if not verdict.grounded:
             return PairStatus.REJECTED, StatusReason.GROUNDING, verdict.note, {}
+        if measure is not None:
+            # Before the archive check: it searches the same endpoint, and a
+            # pair it rejects must still be measured.
+            measure(row)
         if gate is None:
             # Without retrieval there is nothing to search; grounding and the
             # web check still screen the pair.
@@ -308,6 +331,7 @@ class Screening:
         slots: ModelSlots | None = None,
         on_verdict: Callable[[], None] | None = None,
         job_id: str = "",
+        measure: Measure | None = None,
     ) -> None:
         self.conf = conf
         # Every decision is stamped with this job (meta.screening); empty — none.
@@ -317,7 +341,9 @@ class Screening:
         # The archive check's and the control gate's judge (Judge 1). The web
         # check picks its own.
         self.judge = judge_provider(conf)
-        self.retrieve = limited(retrieve, endpoint_limit(conf))
+        gate = endpoint_limit(conf)
+        self.retrieve = limited(retrieve, gate)
+        self.measure = _gated(measure, gate)
         self.slots = slots or model_slots(conf)
         self.should_stop = Latch(should_stop)
         self.web_on = bool(conf.filter_model)
@@ -530,7 +556,7 @@ class Screening:
         )
         with held:
             status, reason, note, meta = _screen_pair(
-                row, spec, self.retrieve, self.conf, self.judge
+                row, spec, self.retrieve, self.conf, self.judge, self.measure
             )
         if status is PairStatus.PENDING:
             self._note_archive_failed(row, note, meta)
@@ -682,6 +708,7 @@ def filter_pending(
     recheck_docs: Collection[str] | None = None,
     job_id: str = "",
     documents: Collection[str] | None = None,
+    measure: Measure | None = None,
 ) -> FilterSummary:
     """Screen this node's pending pairs, deciding active or rejected.
 
@@ -704,6 +731,7 @@ def filter_pending(
             None — no limit
         job_id: The job every decision is stamped with; empty — none
         documents: Screen only these documents' pending pairs; None — all
+        measure: The ``retrieval_eval`` stage; None — off
 
     Returns:
         A summary of what was screened and how it came out
@@ -719,7 +747,12 @@ def filter_pending(
     """
     conf = settings or get_settings()
     screening = Screening(
-        space.key, conf, retrieve=retrieve, should_stop=should_stop, job_id=job_id
+        space.key,
+        conf,
+        retrieve=retrieve,
+        should_stop=should_stop,
+        job_id=job_id,
+        measure=measure,
     )
     width = max(1, conf.concurrency)
     rows = _pending_rows(space.key, conf, generator, cohort, limit, documents)

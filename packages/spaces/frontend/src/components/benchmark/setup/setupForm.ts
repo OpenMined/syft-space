@@ -174,6 +174,7 @@ export interface SetupForm {
   webWriter: boolean
   entityCheck: boolean
   qualityCheck: boolean
+  retrievalEval: boolean
   // step 3
   webCheckModel: string
   /** '' means Judge 1. */
@@ -259,6 +260,7 @@ const BENCH_DEFAULTS = {
   web_search_generator: false,
   entity_check: true,
   quality_check: true,
+  retrieval_eval: false,
   web_search_judge: false,
   web_search_engine: 'plugin',
   web_search_max_results: 5,
@@ -369,6 +371,7 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     webWriter: bool(instrument, 'web_search_generator'),
     entityCheck: bool(instrument, 'entity_check'),
     qualityCheck: bool(instrument, 'quality_check'),
+    retrievalEval: bool(instrument, 'retrieval_eval'),
 
     webCheckModel: str(instrument, 'filter_model'),
     webCheckJudge: str(instrument, 'filter_judge_model'),
@@ -575,6 +578,7 @@ export function buildRequest(
   i('web_search_generator', form.webWriter)
   i('entity_check', form.entityCheck)
   i('quality_check', form.qualityCheck)
+  i('retrieval_eval', form.retrievalEval)
   i('web_search_judge', form.webJudges)
   i(
     'web_search_engine',

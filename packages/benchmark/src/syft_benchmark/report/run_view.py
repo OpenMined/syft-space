@@ -81,7 +81,7 @@ from syft_benchmark.runs.regrade import REGRADE_KEY
 
 # Bump on any change to what the payload holds or how it is computed: cached
 # rows of another version are recomputed on the next read.
-AGGREGATE_VERSION = 20
+AGGREGATE_VERSION = 21
 
 TRICK_GENERATOR = "unanswerable_property"
 

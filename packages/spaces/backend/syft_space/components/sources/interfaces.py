@@ -166,6 +166,9 @@ class BaseSourceProvider(Protocol):
     the source writes into ``IngestFile.metadata``. ``CONFIG_MODEL`` is the
     dataset configuration model: its fields and flags
     (``shared.config_flags``) are the source's whole configuration contract.
+    An optional ``ITEMS_REFETCHABLE = True`` says every item ingested once
+    can be fetched again in full; without it a re-ingest re-embeds the
+    stored chunks instead of fetching the items.
     """
 
     NAME: str

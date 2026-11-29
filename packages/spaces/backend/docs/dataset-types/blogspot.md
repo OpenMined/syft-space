@@ -15,6 +15,8 @@ post it publishes afterwards is indexed too.
 | `pollIntervalSeconds` | no | `300` | no | How often to re-check |
 | `collectionName` | auto | generated | no | ChromaDB collection to write into |
 | `httpPort` | no | auto | no | Port of the local ChromaDB server |
+| index settings | no | see [Index and search settings](./README.md#index-and-search-settings) | pending until re-ingest | Embedding model, chunk size and overlap, HNSW build parameters |
+| search settings | no | see [Index and search settings](./README.md#index-and-search-settings) | yes | HNSW `ef_search` |
 
 The API key is stripped from the dataset's configuration whenever it is read
 back over the API. The blog URLs stay visible — they are public addresses, and

@@ -51,6 +51,8 @@ from syft_benchmark.runs.blocks import monte_carlo_skip_note, skips_monte_carlo
 from syft_benchmark.runs.execute import _active_pairs
 from syft_benchmark.runs.judge import ERROR_PREFIX
 from syft_benchmark.runs.parallel import OWNER_STOP, Launch, Pool
+from syft_benchmark.runs.retrieval_eval import Evaluator
+from syft_benchmark.runs.retrieval_eval import line as retrieval_line
 from syft_benchmark.runs.timing import CallClock, PassTime
 
 REPORTS_DIR = Path("reports")
@@ -291,6 +293,12 @@ def measure(
     # in the filter pass: "there is no answer" is meaningful only relative to
     # this endpoint, not to an abstract corpus.
     retrieve = endpoint_retriever(space, conf) if filter_effective else None
+    # The retrieval_eval stage runs inside the screening, so only with it.
+    evaluator = (
+        Evaluator(space, conf, job_id=job_id)
+        if conf.retrieval_eval and filter_effective
+        else None
+    )
     # Questions written by the build were checked as they were written.
     streamed: FilterSummary | None = None
     if generate_effective:
@@ -325,6 +333,7 @@ def measure(
                 screen=filter_effective,
                 retrieve=retrieve,
                 doc_ids=doc_ids,
+                measure=evaluator,
             )
             streamed = made.screened
             if job_id:
@@ -346,6 +355,7 @@ def measure(
     # halves, and starting either because the cheap half happened to finish
     # first would answer a button press with more spending.
     if observer is not None and observer.stop_requested():
+        finish_retrieval_eval(evaluator, out)
         return out
 
     if filter_effective:
@@ -360,6 +370,7 @@ def measure(
                 rotate_anyway=generate_effective,
                 job_id=job_id or "",
                 doc_ids=doc_ids,
+                measure=evaluator,
             )
             if streamed is not None:
                 filtered.absorb(streamed)
@@ -373,6 +384,7 @@ def measure(
         except Exception as exc:  # noqa: BLE001 - the index may have been unreachable
             out.failures.append(f"{space.key}/filter: {exc}")
             logger.warning(f"{space.key} filtering failed: {exc}")
+    finish_retrieval_eval(evaluator, out)
 
     if observer is not None and observer.stop_requested():
         return out
@@ -438,6 +450,19 @@ def measure(
         doc_ids=doc_ids,
     )
     return out
+
+
+def finish_retrieval_eval(evaluator: Evaluator | None, out: Measured) -> None:
+    """Store the stage's summary and say it in the notes."""
+    if evaluator is None:
+        return
+    try:
+        figures = evaluator.finish()
+    except Exception as exc:  # noqa: BLE001 - the figures are recomputed on read
+        logger.warning(f"{evaluator.space.key}: retrieval_eval summary failed: {exc}")
+        return
+    if figures is not None:
+        out.notes.append(retrieval_line(figures))
 
 
 def reask(
@@ -774,6 +799,7 @@ def run_cycle(
     settings: Settings | None = None,
     *,
     resume: bool = False,
+    retrieval_eval: bool | None = None,
 ) -> CycleReport:
     """One full pass over all the nodes.
 
@@ -791,12 +817,16 @@ def run_cycle(
         resume: Finish an interrupted cycle without re-asking what is done. Not fit
             for a step of an endless schedule: there every step measures afresh,
             that is what a step is
+        retrieval_eval: The ``retrieval_eval`` setting for every node; None —
+            each node's own
     """
     conf = settings or get_settings()
     report = CycleReport(started_at=datetime.now())
     collected: list[Metrics] = []
 
     for node_conf, space in nodes:
+        if retrieval_eval is not None:
+            node_conf = node_conf.model_copy(update={"retrieval_eval": retrieval_eval})
         report.spaces.append(space.key)
         # The cache lives for the whole of one node's pass: the endpoint retrieval
         # for a question is one for all the arms, blocks and models under test, and
@@ -840,6 +870,7 @@ def run_forever(
     every: str = "24h",
     at: str = "",
     settings: Settings | None = None,
+    retrieval_eval: bool | None = None,
 ) -> None:
     """Run the cycle on a schedule until stopped.
 
@@ -857,12 +888,16 @@ def run_forever(
         every: The interval between cycles
         at: The hour of the day for a daily step
         settings: The installation's settings; the process's own by default
+        retrieval_eval: The ``retrieval_eval`` setting for every node; None —
+            each node's own
     """
     from syft_benchmark.control.targets import resolve
 
     interval = parse_interval(every)
     while True:
-        report = run_cycle(resolve(keys, settings), settings)
+        report = run_cycle(
+            resolve(keys, settings), settings, retrieval_eval=retrieval_eval
+        )
         logger.info(
             f"cycle finished: nodes {len(report.spaces)}, "
             f"failures {len(report.failures)}"

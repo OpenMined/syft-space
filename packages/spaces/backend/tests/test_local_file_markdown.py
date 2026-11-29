@@ -6,7 +6,6 @@ as ``doc_*`` metadata, and the body goes to a temp file headed by the title.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -166,7 +165,7 @@ class _BodyEchoBackend:
     def __init__(self):
         self.paths = []
 
-    def convert_to_chunks(self, file, images_dir, doc_id, get_chunker):
+    def convert_to_chunks(self, file, images_dir, doc_id, get_chunker, chunking=None):
         self.paths.append(file.path)
         text = file.path.read_text(encoding="utf-8")
         return [
@@ -203,7 +202,7 @@ class _FakeClient:
     def __init__(self, collection):
         self._collection = collection
 
-    async def get_or_create_collection(self, name, configuration=None):
+    async def get_or_create_collection(self, name, configuration=None, metadata=None):
         return self._collection
 
 
@@ -221,7 +220,9 @@ async def _ingest(file: IngestFile) -> _FakeCollection:
     store = chroma_module.ChromaDBLocalVectorStore.__new__(
         chroma_module.ChromaDBLocalVectorStore
     )
-    store.config = SimpleNamespace(collection_name="col")
+    store.config = chroma_module.ChromaDBLocalVectorStoreConfiguration(
+        collection_name="col"
+    )
     store._document_chunker = DocumentChunker()
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
 

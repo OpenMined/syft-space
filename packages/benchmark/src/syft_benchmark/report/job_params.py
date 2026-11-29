@@ -1,8 +1,9 @@
 """What a job keeps about its launch: the ``jobs.params`` snapshot, times, state.
 
 The snapshot freezes the judging panel, the web check gate, the article window,
-the effective settings and their fingerprint, the cost, the build stats and the
-timing, so a run is reported as it was launched, not as the settings read today.
+the effective settings and their fingerprint, the endpoint's search profile,
+the cost, the build stats and the timing, so a run is reported as it was
+launched, not as the settings read today.
 """
 
 from __future__ import annotations
@@ -56,8 +57,17 @@ REASK = "reask"
 # The passes that failed, stopped early or were not asked: [{model, arm,
 # block, reason, expected, recorded}] (``control.jobs``); set when the job ends.
 PASS_PROBLEMS = "pass_problems"
+# The endpoint's search profile from the Space at launch (index, search
+# settings, corpus) and its fingerprint: runs with one fingerprint searched
+# the same corpus the same way. The error instead when the Space gave none.
+SEARCH_PROFILE = "search_profile"
+SEARCH_PROFILE_FINGERPRINT = "search_profile_fingerprint"
+SEARCH_PROFILE_ERROR = "search_profile_error"
 SNAPSHOT_KEYS = frozenset(
     {
+        SEARCH_PROFILE,
+        SEARCH_PROFILE_FINGERPRINT,
+        SEARCH_PROFILE_ERROR,
         PASS_PROBLEMS,
         JUDGE_PANEL,
         JUDGE_POLICY,
@@ -116,6 +126,7 @@ HASH_EXCLUDED: frozenset[str] = frozenset(
         "reuse_answers",
         "audit_log",
         "audit_max_chars",
+        "retrieval_eval",
         "llm_app_name",
         # process plumbing
         "spaces_file",

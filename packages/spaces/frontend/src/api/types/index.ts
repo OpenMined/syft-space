@@ -85,10 +85,29 @@ export interface DatasetResponse {
   summary: string
   tags: string
   filterable_fields: string[] | null
+  // reingest_required: index settings were edited; ingest and search keep the
+  // ones in `configuration` until a re-ingest applies `pending_index_settings`.
+  // reingesting: a new index is being built; search uses the old one meanwhile.
+  // reingest_failed: the build was not swapped in; `reingest.error` says why.
+  index_state?: IndexState
+  pending_index_settings?: Record<string, unknown> | null
+  reingest?: ReingestProgress | null
   provisioner_state?: ProvisionerStateResponse
   created_at: string
   updated_at: string
   connected_endpoints: EndpointListItem[]
+}
+
+export type IndexState = 'current' | 'reingest_required' | 'reingesting' | 'reingest_failed'
+
+// rebuild: every item is fetched and chunked again (done/total count items);
+// reembed: the stored chunks are embedded again (done/total count documents).
+export interface ReingestProgress {
+  mode: 'rebuild' | 'reembed'
+  started_at: string | null
+  done: number
+  total: number
+  error: string | null
 }
 
 export interface HealthcheckResponse {
@@ -145,6 +164,9 @@ export interface DatasetListItem {
   summary: string
   tags: string
   filterable_fields: string[] | null
+  index_state?: IndexState
+  pending_index_settings?: Record<string, unknown> | null
+  reingest?: ReingestProgress | null
   created_at: string
   configuration: Record<string, unknown>
   connected_endpoints: EndpointListItem[]
@@ -185,6 +207,41 @@ export interface ConfigSchemaProperty {
   axis?: 'source' | 'vector_store'
   editable?: boolean
   visibility?: 'public' | 'secret' | 'internal'
+  // index: an edit waits for a re-ingest; search: applies to the next query.
+  section?: 'index' | 'search'
+  advanced?: boolean
+  // embeddingModel only: the registry, what an unset value means (a
+  // dataset from before the setting) and what create defaults to.
+  models?: EmbeddingModelChoice[]
+  unsetMeans?: string
+  unsetChunking?: LegacyChunking
+  createDefault?: string
+  // hybridMode only: the models whose index can hold sparse weights.
+  sparseModels?: string[]
+}
+
+/** GET /datasets/{name}/word-index */
+export interface WordIndexStatus {
+  mode: 'off' | 'bm25' | 'sparse'
+  bm25: 'ready' | 'building' | 'missing' | 'stale'
+  chunks: number
+  sparse_supported: boolean
+  sparse_chunks: number
+  sparse_ready: boolean
+}
+
+export interface LegacyChunking {
+  tokenizer: string
+  chunkSize: number
+  chunkOverlap: number
+}
+
+export interface EmbeddingModelChoice {
+  value: string
+  label: string
+  dimension: number
+  maxChunkSize: number
+  defaultChunkSize: number
 }
 
 export interface ConfigSchema {
@@ -1433,6 +1490,39 @@ export interface BenchmarkFilterPage {
   counts: Record<BenchmarkFilterOutcome, number>
 }
 
+/** One view of a retrieval_eval: Recall@k and MRR with 95% intervals. */
+export interface BenchmarkRetrievalView {
+  questions: number
+  recall: number | null
+  recall_ci: [number, number] | null
+  mrr: number | null
+  mrr_ci: [number, number] | null
+}
+
+/** The search measured on a run's new questions (the retrieval_eval setting). */
+export interface BenchmarkRetrievalBlock {
+  eval_id: string
+  job_id: string | null
+  measured_at: string | null
+  finished_at: string | null
+  metrics_version: number
+  depth: number
+  k: number
+  questions: number
+  measured: number
+  search_errors: number
+  excluded: { article_missing: number; article_changed: number }
+  by_article: BenchmarkRetrievalView
+  by_answer: BenchmarkRetrievalView
+  latency_ms: { n: number; mean: number | null; p50: number | null; p95: number | null } | null
+  profile_fingerprint: string | null
+  settings_fingerprint: string | null
+  corpus_fingerprint: string | null
+  profile_error: string
+  files_checked: boolean
+  error: string
+}
+
 export interface BenchmarkRunReport {
   run: BenchmarkRunSummary
   funnel: BenchmarkRunFunnel
@@ -1444,6 +1534,8 @@ export interface BenchmarkRunReport {
   members?: BenchmarkCombinedMember[] | null
   /** Questions asked in more than one combined run; null on any other run. */
   repeats?: BenchmarkRepeatedQuestions | null
+  /** The run's search measurement; null when it measured none. */
+  retrieval?: BenchmarkRetrievalBlock | null
 }
 
 export interface BenchmarkQuestionRow {

@@ -101,6 +101,15 @@
         <Checkbox id="bm-quality-check" v-model="form.qualityCheck" />
         <span class="text-sm">On</span>
       </SettingRow>
+      <SettingRow
+        label="Measure search quality"
+        help="Searches your endpoint for each new question. No model calls."
+        tip="Before the archive check, so questions it drops count too. Records whether the source article and the answer come back in the top 20; the run summary shows Recall@5 and MRR."
+        for-id="bm-retrieval-eval"
+      >
+        <Checkbox id="bm-retrieval-eval" v-model="form.retrievalEval" />
+        <span class="text-sm">On</span>
+      </SettingRow>
     </template>
   </SetupStep>
 </template>

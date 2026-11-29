@@ -86,7 +86,11 @@ from source to store at ingest time.*
 
 5. **Editing after creation.** `PATCH /datasets/{name}` merges the editable
    keys into the stored configuration, validates per axis (the source probes
-   only the delta against the stored row) and writes the result.
+   only the delta against the stored row) and writes the result. Index
+   settings (`section="index"`) are the exception: an edit to them goes to
+   `pending_index_settings`, and the stored configuration keeps what the
+   collection was built with until a
+   [re-ingest](dataset-types/README.md#re-ingest).
    After the commit the datasets component publishes
    `DatasetConfigurationChanged` (`datasets/events.py`). Ingestion restarts
    the source's stream when the source half changed; the vector-store layer

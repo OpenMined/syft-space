@@ -19,7 +19,10 @@ def test_the_schema_is_measurement_plus_control_plus_configuration() -> None:
     snapshot and every run's params and handed out by ``/defaults``; a provider
     key kept among them would travel everywhere they travel. The secrets sit
     apart and sealed. The model catalogue sits apart for a different reason: it
-    is not configuration but a copy of somebody else's list.
+    is not configuration but a copy of somebody else's list. Test sets are
+    frozen copies of questions, apart from the pairs they were taken from;
+    search comparisons measure retrieval on them, with no model and no judge;
+    retrieval evals measure it on the questions a run screened.
     """
     assert set(Base.metadata.tables) == {
         "qa_pairs",
@@ -34,6 +37,13 @@ def test_the_schema_is_measurement_plus_control_plus_configuration() -> None:
         "run_aggregates",
         "writer_calls",
         "combined_members",
+        "test_sets",
+        "test_set_items",
+        "search_comparisons",
+        "search_comparison_targets",
+        "search_comparison_results",
+        "retrieval_evals",
+        "retrieval_eval_results",
     }
 
 

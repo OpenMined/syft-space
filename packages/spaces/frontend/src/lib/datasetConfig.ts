@@ -72,14 +72,21 @@ const fieldKind = (prop: ConfigSchemaProperty, hasListCopy: boolean): ConfigFiel
   return 'text'
 }
 
-/** The fields an owner may change after creation, in schema order. */
+/**
+ * The fields an owner may change after creation, in schema order. Index and
+ * search settings have their own controls on the detail page, so they are
+ * left out here.
+ */
 export const editableFields = (
   schema: ConfigSchema,
   copy: Record<string, FieldCopy> = {},
 ): ConfigField[] => {
   const required = new Set(schema.required ?? [])
   return Object.entries(schema.properties ?? {})
-    .filter(([, prop]) => prop.editable === true && prop.visibility !== 'internal')
+    .filter(
+      ([, prop]) =>
+        prop.editable === true && prop.visibility !== 'internal' && prop.section === undefined,
+    )
     .map(([name, prop]) => {
       const fieldCopy = copy[name]
       const kind = fieldKind(prop, Boolean(fieldCopy?.list))

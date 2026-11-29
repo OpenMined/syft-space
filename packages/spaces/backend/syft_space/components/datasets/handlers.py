@@ -30,7 +30,12 @@ from syft_space.components.datasets.events import (
 from syft_space.components.datasets.provisioner_state_repository import (
     ProvisionerStateRepository,
 )
-from syft_space.components.datasets.repository import UNSET, DatasetRepository
+from syft_space.components.datasets.reingest_state import ReingestState
+from syft_space.components.datasets.repository import (
+    UNSET,
+    DatasetRepository,
+    UnsetType,
+)
 from syft_space.components.datasets.schemas import (
     AddSelectionRequest,
     CreateDatasetRequest,
@@ -629,6 +634,10 @@ class DatasetHandler:
         response's ``connected_endpoints`` say which endpoints are
         published; republishing them is the client's call.
 
+        Index settings are not applied by an edit: the stored configuration
+        keeps the ones the collection was built with, and the edited ones are
+        saved as pending until a re-ingest (``_split_index_edit``).
+
         Args:
             name: Current dataset name
             request: Update request with fields to update
@@ -647,11 +656,14 @@ class DatasetHandler:
             raise HTTPException(status_code=404, detail=f"Dataset '{name}' not found")
 
         new_configuration: dict[str, Any] | None = None
+        pending: dict[str, Any] | None | UnsetType = UNSET
         if request.configuration is not None:
-            new_configuration = await self._merge_configuration(
-                dataset, request.configuration
+            self._refuse_index_edit_while_reingesting(dataset, request.configuration)
+            desired = await self._merge_configuration(
+                dataset, request.configuration, with_pending=True
             )
-            await self._validate_configuration(dataset, new_configuration)
+            await self._validate_configuration(dataset, desired)
+            new_configuration, pending = self._split_index_edit(dataset, desired)
 
         # Only keys in the payload; null is a value for the allowlist.
         sent = request.model_dump(exclude_unset=True)
@@ -664,6 +676,7 @@ class DatasetHandler:
                 tags=request.tags,
                 configuration=new_configuration,
                 filterable_fields=sent.get("filterable_fields", UNSET),
+                pending_index_settings=pending,
             )
         except ValueError as e:
             # Name conflict or constraint violation
@@ -709,17 +722,25 @@ class DatasetHandler:
             ) from e
 
     async def _merge_configuration(
-        self, dataset: Dataset, edits: dict[str, Any]
+        self, dataset: Dataset, edits: dict[str, Any], *, with_pending: bool = False
     ) -> dict[str, Any]:
         """The stored configuration with ``edits`` applied; nothing is written.
 
         The merge rules are the binding's (``apply_edits``); a key that is
         not editable is a 400 naming it. Connection fields a provisioner
-        owns are re-applied from its state afterwards.
+        owns are re-applied from its state afterwards. ``with_pending``
+        merges onto the pending index settings, so a second edit builds on
+        the first rather than on what the collection was built with.
         """
         dataset_type_cls = self.registry.get_dataset_type(dataset.dtype)
+        base = dataset.configuration
+        if with_pending and dataset.pending_index_settings:
+            base = {
+                **dataset_type_cls.canonical_configuration(base),
+                **dataset.pending_index_settings,
+            }
         try:
-            merged = dataset_type_cls.apply_edits(dataset.configuration, edits)
+            merged = dataset_type_cls.apply_edits(base, edits)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -735,6 +756,42 @@ class DatasetHandler:
                 if field in provisioner_state.state:
                     merged[field] = provisioner_state.state[field]
         return merged
+
+    def _refuse_index_edit_while_reingesting(
+        self, dataset: Dataset, edits: dict[str, Any]
+    ) -> None:
+        """409 for an index edit while a re-ingest builds with the current ones."""
+        if dataset.reingest_state != ReingestState.REINGESTING.value:
+            return
+        dataset_type_cls = self.registry.get_dataset_type(dataset.dtype)
+        edited = dataset_type_cls.canonical_configuration(edits)
+        if set(edited) & set(dataset_type_cls.index_fields()):
+            raise HTTPException(
+                status_code=409,
+                detail="A re-ingest is running; change the index settings when it ends",
+            )
+
+    def _split_index_edit(
+        self, dataset: Dataset, desired: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """``desired`` as ``(configuration to store, pending index settings)``.
+
+        The configuration keeps the applied index settings, so ingest keeps
+        building chunks the collection already holds and search keeps
+        embedding queries with the collection's model. Pending is every index
+        key as desired, or None when that equals what is applied.
+        """
+        dataset_type_cls = self.registry.get_dataset_type(dataset.dtype)
+        index_keys = dataset_type_cls.index_fields()
+        if not index_keys:
+            return desired, None
+        applied = dataset_type_cls.canonical_configuration(dataset.configuration)
+        configuration = {k: v for k, v in desired.items() if k not in index_keys}
+        configuration.update({k: applied[k] for k in index_keys if k in applied})
+        wanted = {k: desired.get(k) for k in index_keys}
+        if wanted == {k: applied.get(k) for k in index_keys}:
+            return configuration, None
+        return configuration, wanted
 
     async def _validate_configuration(
         self, dataset: Dataset, configuration: dict[str, Any]

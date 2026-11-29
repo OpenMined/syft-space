@@ -80,7 +80,7 @@ async def test_chroma_search_asks_for_limit_and_returns_at_most_limit(monkeypatc
             return _Collection()
 
     store = _store()
-    store.config = SimpleNamespace(collection_name="docs")
+    store.config = SimpleNamespace(collection_name="docs", hybrid_mode="off")
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
 
     async def _client():

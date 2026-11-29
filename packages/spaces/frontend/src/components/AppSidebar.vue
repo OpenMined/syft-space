@@ -11,7 +11,9 @@ import {
   Plus,
   MessageSquare,
   BarChart3,
+  SearchCheck,
 } from 'lucide-vue-next'
+import { features } from '@/config/features'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -39,6 +41,7 @@ const routeMapping: Record<string, string[]> = {
   chat: ['chat'],
   endpoints: ['endpoints', 'endpoint-detail'],
   analytics: ['analytics'],
+  'search-quality': ['search-quality', 'search-quality-comparison'],
   settings: ['settings', 'model-access'],
 }
 
@@ -80,6 +83,13 @@ const liveNav: NavItem[] = [
   { id: 'analytics', route: 'analytics', label: 'Analytics', icon: BarChart3 },
 ]
 
+const searchQualityNav: NavItem = {
+  id: 'search-quality',
+  route: 'search-quality',
+  label: 'Search quality',
+  icon: SearchCheck,
+}
+
 const bottomNav: NavItem[] = []
 
 interface ResolvedNavItem extends NavItem {
@@ -96,7 +106,9 @@ const resolveNav = (items: NavItem[]): ResolvedNavItem[] =>
 
 const mainNavResolved = computed(() => resolveNav(mainNav))
 const resourceNavResolved = computed(() => resolveNav(resourceNav))
-const liveNavResolved = computed(() => resolveNav(liveNav))
+const liveNavResolved = computed(() =>
+  resolveNav(features.benchmark ? [...liveNav, searchQualityNav] : liveNav),
+)
 const bottomNavResolved = computed(() => resolveNav(bottomNav))
 </script>
 

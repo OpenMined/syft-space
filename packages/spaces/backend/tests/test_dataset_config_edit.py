@@ -183,28 +183,51 @@ class TestComposeSchema:
 
 # ── Built-in bindings ────────────────────────────────────────────────────
 
+# Index settings of every ChromaDB-backed type: an edit waits for a re-ingest.
+_CHROMA_INDEX = [
+    "embeddingModel",
+    "chunkSize",
+    "chunkOverlap",
+    "hnswConstructionEf",
+    "hnswMaxNeighbors",
+]
+# Index settings, then the search ones: all editable, in schema order.
+_CHROMA_SETTINGS = [
+    *_CHROMA_INDEX,
+    "hnswSearchEf",
+    "hybridMode",
+    "rrfK",
+    "hybridLexicalWeight",
+]
+
 EXPECTED = {
     # name: (editable, secret, internal, locked public)
     "rss": (
-        ["feedUrls", "pollIntervalSeconds"],
+        ["feedUrls", "pollIntervalSeconds", *_CHROMA_SETTINGS],
         [],
         ["httpPort"],
         ["collectionName"],
     ),
     "wordpress": (
-        ["siteUrl", "username", "applicationPassword", "pollIntervalSeconds"],
+        [
+            "siteUrl",
+            "username",
+            "applicationPassword",
+            "pollIntervalSeconds",
+            *_CHROMA_SETTINGS,
+        ],
         ["applicationPassword"],
         ["httpPort"],
         ["userAgent", "collectionName"],
     ),
     "blogspot": (
-        ["blogUrls", "apiKey"],
+        ["blogUrls", "apiKey", *_CHROMA_SETTINGS],
         ["apiKey"],
         ["pollIntervalSeconds", "httpPort"],
         ["collectionName"],
     ),
     "local_file": (
-        [],
+        _CHROMA_SETTINGS,
         [],
         ["showHidden", "httpPort"],
         ["ingestFileTypeOptions", "collectionName"],

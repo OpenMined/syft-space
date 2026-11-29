@@ -217,8 +217,14 @@ export function useSourceBrowser(
   }
 
   const resetTccPermission = async (service: string) => {
-    if (window.__TAURI__) {
-      await window.__TAURI__.core.invoke('reset_tcc_permission', { service })
+    // Typed here: the global declaration lives in a page that specs don't compile.
+    const tauri = (
+      window as Window & {
+        __TAURI__?: { core: { invoke: (cmd: string, args: object) => Promise<unknown> } }
+      }
+    ).__TAURI__
+    if (tauri) {
+      await tauri.core.invoke('reset_tcc_permission', { service })
     }
   }
 

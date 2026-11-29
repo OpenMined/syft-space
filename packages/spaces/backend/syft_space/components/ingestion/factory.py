@@ -9,6 +9,7 @@ from loguru import logger
 
 from syft_space.components.dataset_types.registry import DatasetTypeRegistry
 from syft_space.components.datasets.entities import Dataset
+from syft_space.components.datasets.reingest_state import ingest_configuration
 
 
 class DatasetTypeFactory:
@@ -21,6 +22,15 @@ class DatasetTypeFactory:
         """Construct the dataset_type binding for a dataset row."""
         dataset_type_cls = self._registry.get_dataset_type(dataset.dtype)
         return dataset_type_cls(dataset.configuration)
+
+    def build_for_ingest(self, dataset: Dataset):
+        """The binding ingest writes through: during a rebuild it targets the
+        staging collection with the build's index settings."""
+        dataset_type_cls = self._registry.get_dataset_type(dataset.dtype)
+        return dataset_type_cls(ingest_configuration(dataset_type_cls, dataset))
+
+    def binding_cls(self, dataset: Dataset):
+        return self._registry.get_dataset_type(dataset.dtype)
 
     def provider_cls(self, dataset: Dataset):
         """The binding's source provider class — a class-level lookup.

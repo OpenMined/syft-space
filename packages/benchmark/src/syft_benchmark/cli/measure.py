@@ -499,6 +499,14 @@ def cycle(
             help="Finish an interrupted cycle without re-asking what is done",
         ),
     ] = False,
+    retrieval_eval: Annotated[
+        bool | None,
+        typer.Option(
+            "--retrieval-eval/--no-retrieval-eval",
+            help="Measure the endpoint's search on the screened questions; "
+            "default — the setting",
+        ),
+    ] = None,
 ) -> None:
     """The full daily cycle: generation, both runs, the report.
 
@@ -512,8 +520,13 @@ def cycle(
     # itself: what the UI changes between cycles has to reach the next one.
     nodes = resolve_nodes(space)
     if not every:
-        report = run_cycle(nodes, resume=resume)
+        report = run_cycle(nodes, resume=resume, retrieval_eval=retrieval_eval)
         for path in report.written:
             typer.echo(f"report: {path}")
         return
-    run_forever([node.key for _, node in nodes], every=every, at=at)
+    run_forever(
+        [node.key for _, node in nodes],
+        every=every,
+        at=at,
+        retrieval_eval=retrieval_eval,
+    )

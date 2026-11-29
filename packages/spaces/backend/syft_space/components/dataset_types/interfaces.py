@@ -7,8 +7,9 @@ two axis schemas, tagging each property with its ``axis``, and
 ``split_config`` partitions a flat config by key ownership. Each axis
 declares its own editable / secret fields (``shared.config_flags``);
 the binding only reads them back out of the composed schema. Flags:
-``editable`` (may change after creation) and ``visibility`` (``public``,
-``secret``: value never returned, ``internal``: never shown). The
+``editable`` (may change after creation), ``visibility`` (``public``,
+``secret``: value never returned, ``internal``: never shown) and
+``section`` (``index``: an edit waits for a re-ingest). The
 default ``__init__`` builds the source via the provider's
 ``for_ingest`` factory and the vector store via direct construction,
 exposing both as ``self.source`` and ``self.vector_store``.
@@ -22,8 +23,10 @@ apply a source-defined allow-list at ingest time.
 from typing import Any, ClassVar, NamedTuple
 
 from syft_space.components.shared.config_flags import (
+    Section,
     Visibility,
     editable_fields,
+    fields_in_section,
     fields_with_visibility,
 )
 from syft_space.components.shared.domain_types import (
@@ -136,6 +139,11 @@ class BaseDatasetType:
     def editable_fields(cls) -> list[str]:
         """Keys an owner may change after creation, as the schema prints them."""
         return editable_fields(cls.configuration_schema())
+
+    @classmethod
+    def index_fields(cls) -> list[str]:
+        """Keys whose change takes a re-ingest to apply, as the schema prints them."""
+        return fields_in_section(cls.configuration_schema(), Section.INDEX)
 
     @classmethod
     def secret_fields(cls) -> list[str]:

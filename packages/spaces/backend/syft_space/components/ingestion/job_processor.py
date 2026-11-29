@@ -21,6 +21,7 @@ from loguru import logger
 
 from syft_space.components.ingestion.entities import IngestionJob, IngestionJobStatus
 from syft_space.components.ingestion.factory import DatasetTypeFactory
+from syft_space.components.ingestion.index_locks import IndexLocks
 from syft_space.components.ingestion.repository import IngestionJobRepository
 from syft_space.components.shared.ingest_types import IngestContext, IngestRequest
 from syft_space.components.sources.errors import SourceError
@@ -38,10 +39,12 @@ class JobProcessor:
         dataset_repository: "DatasetRepository",
         ingestion_repository: IngestionJobRepository,
         factory: DatasetTypeFactory,
+        index_locks: IndexLocks | None = None,
     ):
         self._dataset_repository = dataset_repository
         self._ingestion_repository = ingestion_repository
         self._factory = factory
+        self._index_locks = index_locks or IndexLocks()
 
         # Shared primitives, bound at startup by the facade.
         self._shutdown_event: asyncio.Event | None = None
@@ -103,7 +106,15 @@ class JobProcessor:
         for job in pending_jobs:
             if self._shutdown_event.is_set():
                 break
-            await self._process_single_job(job)
+            async with self._index_locks(job.dataset_id):
+                current = await self._ingestion_repository.get_by_id(job.id)
+                # A re-ingest may have reset the queue while this batch waited.
+                if (
+                    current is None
+                    or current.status != IngestionJobStatus.PENDING.value
+                ):
+                    continue
+                await self._process_single_job(current)
 
     async def _resolve_source_for_job(
         self, job: IngestionJob
@@ -120,7 +131,7 @@ class JobProcessor:
             return None
 
         try:
-            dataset_type = self._factory.build(dataset)
+            dataset_type = self._factory.build_for_ingest(dataset)
         except KeyError:
             return None
 

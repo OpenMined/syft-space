@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from syft_space.components.chunking.chunker import (
+    ChunkingSpec,
     _build_hybrid_chunker,
     _extract_pictures_and_chunks,
     _get_pdf_page_count,
@@ -54,7 +55,8 @@ def _worker_convert_pages() -> None:
 
     CLI args (via sys.argv[2:]):
         pdf_path, page_start, page_end, images_dir, doc_id,
-        filename, file_size, result_path
+        filename, file_size, result_path, chunk model, chunk tokens,
+        overlap tokens (the last three optional: the default spec)
 
     Writes a JSON object with keys ``chunks`` and ``failed_pages`` to
     *result_path*.  Using a file avoids stdout corruption from stray
@@ -80,6 +82,13 @@ def _worker_convert_pages() -> None:
     filename = args[5]
     file_size = int(args[6])
     result_path = Path(args[7])
+    chunking = (
+        ChunkingSpec(
+            model=args[8], chunk_tokens=int(args[9]), overlap_tokens=int(args[10])
+        )
+        if len(args) >= 11
+        else None
+    )
 
     # Force CPU: transformers' RT-DETRv2 (loaded by docling for layout
     # detection) creates float64 tensors directly on the configured device,
@@ -134,7 +143,7 @@ def _worker_convert_pages() -> None:
         failed_pages = [p for p in page_nums if p not in succeeded]
 
     doc = result.document
-    chunker = _build_hybrid_chunker(heuristic=False)
+    chunker = _build_hybrid_chunker(heuristic=False, spec=chunking)
     try:
         chunks = _extract_pictures_and_chunks(
             doc, chunker, images_dir, doc_id, filename, file_size
@@ -185,6 +194,7 @@ class LocalDoclingBackend:
         images_dir: Path,
         doc_id: str,
         get_chunker: Callable[[], Any],
+        chunking: ChunkingSpec | None = None,
     ) -> list[dict[str, Any]]:
         """Convert ``file`` into chunk dicts, saving pictures to ``images_dir``.
 
@@ -215,13 +225,14 @@ class LocalDoclingBackend:
             )
 
         # PDF path: always use subprocess isolation.  The worker builds
-        # its own converter and chunker, so ``get_chunker`` is not used.
+        # its own converter and chunker (from ``chunking``), so
+        # ``get_chunker`` is not used.
         total_pages = _get_pdf_page_count(file.path)
         if total_pages == 0:
             raise ConversionError(f"PDF has 0 pages: {file.filename}")
 
         chunks = self._convert_batched_pages(
-            file.path, file, total_pages, images_dir, doc_id
+            file.path, file, total_pages, images_dir, doc_id, chunking
         )
 
         # Sort by page number to preserve document order
@@ -241,6 +252,7 @@ class LocalDoclingBackend:
         images_dir: Path,
         doc_id: str,
         file: IngestFile,
+        chunking: ChunkingSpec | None = None,
     ) -> tuple[list[dict[str, Any]], list[int]]:
         """Spawn a subprocess to convert a page range, returning (chunks, failed_pages).
 
@@ -269,6 +281,12 @@ class LocalDoclingBackend:
                 str(file.file_size or 0),
                 str(result_path),
             ]
+            if chunking is not None:
+                cmd += [
+                    chunking.model,
+                    str(chunking.chunk_tokens),
+                    str(chunking.overlap_tokens),
+                ]
             num_pages = page_end - page_start + 1
             timeout = num_pages * _SUBPROCESS_TIMEOUT_PER_PAGE
             try:
@@ -337,6 +355,7 @@ class LocalDoclingBackend:
         total_pages: int,
         images_dir: Path,
         doc_id: str,
+        chunking: ChunkingSpec | None = None,
     ) -> list[dict[str, Any]]:
         """Convert specific PDF pages via subprocess isolation.
 
@@ -357,7 +376,7 @@ class LocalDoclingBackend:
             file.filename,
         )
         all_chunks, failed = self._run_page_subprocess(
-            pdf_path, page_start, page_end, images_dir, doc_id, file
+            pdf_path, page_start, page_end, images_dir, doc_id, file, chunking
         )
 
         # Determine which pages still need retrying
@@ -383,7 +402,7 @@ class LocalDoclingBackend:
                     file.filename,
                 )
                 chunks, _ = self._run_page_subprocess(
-                    pdf_path, page_no, page_no, images_dir, doc_id, file
+                    pdf_path, page_no, page_no, images_dir, doc_id, file, chunking
                 )
                 if chunks:
                     all_chunks.extend(chunks)

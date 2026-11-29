@@ -723,3 +723,264 @@ class ModelCatalog(Base):
         comment="Denormalised out of the document so that how old this is and "
         "how much is in it can be answered without loading all of it",
     )
+
+
+class TestSet(Base):
+    """A named, versioned, frozen set of questions with their gold.
+
+    Not tied to a target: retrieval hits are matched by file name, so a set
+    taken from one dataset measures any other dataset of the same corpus.
+    Frozen: a set and its items are never updated (a trigger refuses it); a
+    change is a new version.
+    """
+
+    __tablename__ = "test_sets"
+    __test__ = False  # not a pytest test class, despite the name
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    corpus: Mapped[str] = mapped_column(
+        String(200),
+        nullable=False,
+        default="",
+        comment="Which corpus the questions were written from",
+    )
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Where the questions came from: targets, jobs, the filter, exclusions;
+    # on an imported set also the export it came from.
+    source: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # sha256 of the items: the same set on two installations has the same one.
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("name", "version", name="test_sets_version"),)
+
+
+class TestSetItem(Base):
+    """One question of a test set: a snapshot that measures without the pair.
+
+    ``qa_id`` and ``job_id`` only trace it back; no foreign key, so deleting
+    a pair or a run leaves the set whole.
+    """
+
+    __tablename__ = "test_set_items"
+    __test__ = False  # not a pytest test class, despite the name
+
+    test_set_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("test_sets.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    qa_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_behavior: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="answer"
+    )
+    control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # full | derived | article_only (``testset.GoldLevel``).
+    gold_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    gold: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class SearchComparison(Base):
+    """One test set searched on a list of targets: retrieval quality only.
+
+    The first target is the baseline the others are compared with. A set a
+    comparison measured cannot be deleted (``RESTRICT``): the figures would
+    lose the questions they rest on.
+    """
+
+    __tablename__ = "search_comparisons"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    test_set_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("test_sets.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    # Target keys in order, the baseline first.
+    targets: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    depth: Mapped[int] = mapped_column(Integer, nullable=False)
+    # What every search was sent with: limit, similarity_threshold, max_tokens.
+    query: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    metrics_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # No FK, as everywhere a job is named: deleting one leaves the record.
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # The figures, computed when the job ends; NULL — recompute on read.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class SearchComparisonTarget(Base):
+    """One target of a comparison as it stood when the comparison started."""
+
+    __tablename__ = "search_comparison_targets"
+
+    comparison_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("search_comparisons.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    endpoint: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    # The Space's search profile (``runs.space_profile``) and its two
+    # fingerprints: with the corpus, and without it.
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    profile_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    settings_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    profile_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    endpoint_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    # The target's own benchmark settings that bear on reading the figures:
+    # its similarity threshold, retrieval_top_k, context_docs, concurrency.
+    settings: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    # Why the target was not measured at all; empty — it was.
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "comparison_id", "target", name="search_comparison_targets_target"
+        ),
+    )
+
+
+class SearchComparisonResult(Base):
+    """One question searched on one target: its status, ranks and results.
+
+    ``results`` keeps the top ``depth`` results as returned (file name, chunk
+    id, score, chunk text), so the metrics can be recomputed and the owner can
+    see what the search returned instead of the gold.
+    """
+
+    __tablename__ = "search_comparison_results"
+
+    comparison_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("search_comparisons.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    target: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # The item's position in the test set.
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    qa_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # measured | search_error | article_missing | article_changed | control
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Every relevant 1-based position within the depth; answer_ranks NULL —
+    # the item has no gold passage.
+    article_ranks: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    answer_ranks: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    first_article: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_answer: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    results: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+
+
+class RetrievalEval(Base):
+    """The endpoint's search measured on the questions one pass screened.
+
+    One per job (or per CLI pass, ``job_id`` NULL): the profile the searches
+    ran against and, when the pass ends, the figures. Its rows are
+    ``RetrievalEvalResult``, in the columns of a comparison's result rows.
+    """
+
+    __tablename__ = "retrieval_evals"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), nullable=False)
+    # No FK, as everywhere a job is named: deleting one leaves the record.
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    endpoint: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    depth: Mapped[int] = mapped_column(Integer, nullable=False)
+    metrics_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The Space's search profile (``runs.space_profile``) and its
+    # fingerprints: the whole profile, the settings alone, the corpus alone.
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    profile_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    settings_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    corpus_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    profile_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    endpoint_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    # The run's own similarity threshold, retrieval_top_k, context_docs and
+    # endpoint_concurrency.
+    settings: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    # Why the articles were not checked; empty — they were.
+    file_check_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Why nothing was searched (a summary-only endpoint); empty — it was.
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The figures, computed when the pass ends; NULL — recompute on read.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (Index("retrieval_evals_history", "target", "started_at"),)
+
+
+class RetrievalEvalResult(Base):
+    """One question searched on the run's endpoint: the columns of
+    ``SearchComparisonResult``, keyed by the eval and the order measured."""
+
+    __tablename__ = "retrieval_eval_results"
+
+    eval_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("retrieval_evals.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    qa_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # measured | search_error | article_missing | article_changed
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    article_ranks: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    answer_ranks: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    first_article: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_answer: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    results: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+
+    __table_args__ = (
+        UniqueConstraint("eval_id", "qa_id", name="retrieval_eval_results_qa"),
+    )

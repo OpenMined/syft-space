@@ -212,6 +212,15 @@ class AppSettings(BaseSettings):
         ),
     )
 
+    embedding_models_in_memory: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "How many embedding models stay loaded at once; the least recently "
+            "used is unloaded first. 0 — no limit."
+        ),
+    )
+
     # Docling settings
     docling_serve_url: HttpUrl | None = Field(
         default=None,

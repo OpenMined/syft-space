@@ -14,6 +14,8 @@ there is nothing separate to ask for.
 | `pollIntervalSeconds` | no | `3600` | yes | How often to check. One of 15 min / 1 hour / 6 hours / daily |
 | `collectionName` | auto | generated | no | ChromaDB collection to write into |
 | `httpPort` | no | auto | no | Port of the local ChromaDB server |
+| index settings | no | see [Index and search settings](./README.md#index-and-search-settings) | pending until re-ingest | Embedding model, chunk size and overlap, HNSW build parameters |
+| search settings | no | see [Index and search settings](./README.md#index-and-search-settings) | yes | HNSW `ef_search` |
 
 The setup check reads only the start of each feed, enough to see that the
 URL answers and the document is RSS or Atom; it does not download the feed.

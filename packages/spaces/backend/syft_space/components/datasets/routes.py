@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from syft_space.components.auth.public import public_route
@@ -26,6 +26,7 @@ from syft_space.components.datasets.schemas import (
     SourceBrowseResponse,
     UpdateDatasetRequest,
 )
+from syft_space.components.ingestion.reingest import ReingestRefused
 from syft_space.components.shared.domain_types import (
     HealthcheckResponse as ConnectionHealth,
 )
@@ -253,6 +254,39 @@ def build_dataset_routes(
         """
         return await handler.update_dataset(name, request, tenant)
 
+    @router.post("/{name}/reingest", response_model=DatasetResponse, status_code=202)
+    async def reingest_dataset(
+        name: str,
+        tenant: Tenant = Depends(get_tenant_dependency),
+        handler: DatasetHandler = Depends(get_handler),
+    ) -> DatasetResponse:
+        """Rebuild the index with the pending index settings, or the current
+        ones when none are pending.
+
+        The new index is built beside the old one, which search uses until
+        the new one is swapped in; the dataset reads ``reingesting`` meanwhile
+        (``reingest`` carries the progress). Sources the Space cannot fetch
+        again (feeds, sites) have their stored chunks re-embedded instead.
+
+        Raises:
+            404 Not Found: If dataset not found
+            400 Bad Request: The Space does not build this dataset's index
+            409 Conflict: A re-ingest is running, or a source that cannot be
+                fetched again would need its chunking changed
+            422 Unprocessable Entity: The index settings do not validate
+            503 Service Unavailable: The vector store cannot be reached
+        """
+        dataset = await handler.repository.get_by_name(name, tenant.id)
+        if not dataset:
+            raise HTTPException(status_code=404, detail=f"Dataset '{name}' not found")
+        if ingestion_manager is None:
+            raise HTTPException(status_code=503, detail="Ingestion is not running")
+        try:
+            await ingestion_manager.reingester.start(dataset)
+        except ReingestRefused as e:
+            raise HTTPException(status_code=e.status_code, detail=e.detail) from e
+        return await handler.get_dataset(name, tenant)
+
     @router.delete("/{name}", response_model=dict[str, str])
     async def delete_dataset(
         name: str,
@@ -277,6 +311,7 @@ def build_dataset_routes(
             dataset = await handler.repository.get_by_name(name, tenant.id)
             if dataset:
                 await ingestion_manager.stop_dataset_ingestion(dataset.id)
+                await ingestion_manager.reingester.discard(dataset)
 
         return await handler.delete_dataset(name, tenant)
 

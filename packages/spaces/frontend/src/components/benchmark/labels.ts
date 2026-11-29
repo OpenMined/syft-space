@@ -58,6 +58,7 @@ const SETTING_LABEL: Record<string, string> = {
   monte_carlo_trials: 'Repeats per setting',
   quality_check: 'Check question quality',
   quality_check_model: 'Quality check model',
+  retrieval_eval: 'Measure search quality',
   retrieval_top_k: 'Excerpts the search returns',
   similarity_threshold: 'Search similarity cut-off',
   subject_models: 'Models tested',

@@ -511,3 +511,35 @@ class IngestionJobRepository(AsyncBaseRepository[IngestionJob]):
 
             await session.commit()
             return count
+
+    async def reset_for_reingest(self, dataset_id: UUID) -> int:
+        """Queue every live job of a dataset again, as if never ingested.
+
+        A re-ingest must process every item whatever its fingerprint, so the
+        fingerprint dedup cannot skip it: each non-tombstoned row goes back to
+        PENDING with a fresh retry budget. Callers ensure no job of the
+        dataset is IN_PROGRESS.
+
+        Returns:
+            Number of jobs queued.
+        """
+        async with self.db.get_session() as session:
+            result = await session.exec(
+                select(IngestionJob).where(
+                    IngestionJob.dataset_id == dataset_id,
+                    IngestionJob.status != IngestionJobStatus.DELETED.value,
+                )
+            )
+            now = datetime.now(timezone.utc)
+            count = 0
+            for job in result.all():
+                job.status = IngestionJobStatus.PENDING.value
+                job.retry_count = 0
+                job.error_message = None
+                job.started_at = None
+                job.completed_at = None
+                job.updated_at = now
+                session.add(job)
+                count += 1
+            await session.commit()
+            return count

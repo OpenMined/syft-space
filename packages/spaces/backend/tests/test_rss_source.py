@@ -1000,6 +1000,15 @@ class TestBinding:
         assert set(properties) == {
             "collectionName",
             "httpPort",
+            "embeddingModel",
+            "chunkSize",
+            "chunkOverlap",
+            "hnswConstructionEf",
+            "hnswMaxNeighbors",
+            "hnswSearchEf",
+            "hybridMode",
+            "rrfK",
+            "hybridLexicalWeight",
             "feedUrls",
             "pollIntervalSeconds",
         }

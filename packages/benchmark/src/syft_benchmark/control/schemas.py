@@ -276,6 +276,10 @@ class Instrument(Layer):
         default=None,
         description="The quality check model; empty — the question writer",
     )
+    retrieval_eval: bool | None = Field(
+        default=None,
+        description="Measure the endpoint's search on the new questions",
+    )
     consistency_floor: float | None = Field(default=None, ge=0.0, le=1.0)
 
     # --- Everything else about the instrument

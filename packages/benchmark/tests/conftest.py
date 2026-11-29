@@ -183,3 +183,15 @@ def _fresh_step_downs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tuning, "_EFFORT_STEPPED", {})
     monkeypatch.setattr(tuning, "_NO_TEMPERATURE", set())
     monkeypatch.setattr(web_search, "_STEPPED_DOWN", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_space_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A launch asks the Space for the endpoint's search profile; the test
+    targets point at an unresolvable host, and each lookup costs seconds."""
+    from syft_benchmark.runs import space_profile
+
+    def unreachable(space: Any, **_: Any) -> dict[str, Any]:
+        raise space_profile.SpaceProfileError(f"{space.key}: not called in tests")
+
+    monkeypatch.setattr(space_profile, "search_profile", unreachable)

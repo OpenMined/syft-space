@@ -252,6 +252,18 @@ def test_run_lists_pass_the_query_through(part: str, query: dict[str, str]) -> N
     assert params == query
 
 
+def test_the_retrieval_history_is_passed_through() -> None:
+    handler, console = _handler()
+    resp = _app(handler).get(
+        f"/benchmarks/endpoints/{SLUG}/report/retrieval-history",
+        params={"limit": "30"},
+    )
+    assert resp.status_code == 200
+    method, path, _, params = console.calls[-1]
+    assert (method, path) == ("GET", "/console/report/retrieval-history")
+    assert params == {"limit": "30"}
+
+
 def test_pairs_by_id_need_the_ids() -> None:
     handler, console = _handler()
     resp = _app(handler).get(f"/benchmarks/endpoints/{SLUG}/report/runs/job-mid/pairs")
@@ -545,3 +557,40 @@ def test_a_refused_combination_passes_its_differences_on() -> None:
     too_few = client.post(base, json={"job_ids": ["a"]})
     assert too_few.status_code == 422
     assert too_few.json()["detail"] == "needs two runs"
+
+
+def test_test_set_routes_reach_the_endpoints_console() -> None:
+    handler, console = _handler()
+    client = _app(handler)
+    base = f"/benchmarks/endpoints/{SLUG}/test-sets"
+
+    console.raw = AsyncMock(  # type: ignore[method-assign]
+        return_value=Reply(ok=True, data=[{"id": "s1", "name": "kb"}])
+    )
+    assert client.get(base).json() == [{"id": "s1", "name": "kb"}]
+    console.raw.assert_awaited_with("GET", "/console/test-sets")
+
+    console.raw = AsyncMock(  # type: ignore[method-assign]
+        return_value=Reply(ok=True, status=201, data={"id": "s2"})
+    )
+    body = {"name": "kb", "jobs": ["job-mid"], "exclude": ["qa-7"]}
+    made = client.post(base, json=body)
+    assert (made.status_code, made.json()) == (201, {"id": "s2"})
+    console.raw.assert_awaited_with("POST", "/console/test-sets", body=body)
+
+    assert client.get(f"{base}/s2").json() == {"id": "s2"}
+    console.raw.assert_awaited_with("GET", "/console/test-sets/s2")
+
+    console.raw = AsyncMock(  # type: ignore[method-assign]
+        return_value=Reply(ok=False, status=409, detail="kb v1 already exists")
+    )
+    refused = client.post(base, json=body)
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "kb v1 already exists",
+    )
+    console.raw = AsyncMock(  # type: ignore[method-assign]
+        return_value=Reply(ok=True, status=204)
+    )
+    assert client.delete(f"{base}/s2").status_code == 204
+    console.raw.assert_awaited_with("DELETE", "/console/test-sets/s2")

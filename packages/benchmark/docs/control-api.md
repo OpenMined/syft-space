@@ -139,7 +139,10 @@ All routes except `/health` require `BENCH_CONTROL_TOKEN`.
 | `POST /targets/{key}/judge` | Queue a judging pass over pending verdicts (202) |
 | `POST /targets/{key}/session` | Mint a session token for the `/console/*` routes — see [The console](#the-console) |
 | `GET /targets/{key}/jobs` | The target's last 20 jobs |
+| `GET /targets/{key}/retrieval-history?limit=` | The endpoint's search quality per run, oldest first — see [Search quality over time](#search-quality-over-time) |
 | `POST /jobs/{id}/cancel` | Ask a queued or running job to stop |
+| `GET/POST /test-sets`, `GET/DELETE /test-sets/{id}`, `POST /test-sets/import` | Test sets, without texts — see [Test sets](#test-sets) |
+| `GET/POST /comparisons`, `GET/DELETE /comparisons/{id}`, … | Search comparisons, without texts — see [Search comparisons](#search-comparisons) |
 
 Launches on a disabled target answer 409. `PUT /targets/{key}` and
 `POST /targets/{key}/runs` answer 422 when a judge and a tested model share a
@@ -192,7 +195,8 @@ Run reports, under `/console/report`:
 | Route | What it does |
 | --- | --- |
 | `GET /runs` | Active jobs and a page of finished runs (`from`, `to`, `limit`, `offset`). Runs a combined run holds are left out unless `show_combined_members=true`. Items carry `kind`, `reask` (on a re-ask, else null), `combined` (`{members, origin, period, period_start, title}` on a combined run, else null) and `combined_into` (`[{job_id, title}]`, the combined runs holding it) |
-| `GET /runs/{job}` | One run's report, without per-question rows. Each model's figures carry `failure` (`{label, detail}` for its failed answers: e.g. "Key refused" for a 401, "Access refused" for another 403, "Blocked by content policy", "Out of tokens"), `regrade` (`{answers, changed}`: counted answers whose verdict is a re-grade, [05-judging.md](05-judging.md#re-grading-the-old-refusal-rule); null — none) and `searches` per arm (`{answers, reported, total, max}`: answers given web search, how many of them the provider reported a count for, its sum and largest; null — no search offered) |
+| `GET /runs/{job}` | One run's report, without per-question rows; `retrieval` is its search measurement (below), null without one. Each model's figures carry `failure` (`{label, detail}` for its failed answers: e.g. "Key refused" for a 401, "Access refused" for another 403, "Blocked by content policy", "Out of tokens"), `regrade` (`{answers, changed}`: counted answers whose verdict is a re-grade, [05-judging.md](05-judging.md#re-grading-the-old-refusal-rule); null — none) and `searches` per arm (`{answers, reported, total, max}`: answers given web search, how many of them the provider reported a count for, its sum and largest; null — no search offered) |
+| `GET /retrieval-history?limit=` | This target's search quality per run, oldest first |
 | `DELETE /runs/{job}` | Delete a finished run: its runs, answers, verdicts, overrides, cached figures, writer calls and its records on the questions. Questions stay. 409 while queued or running. A combined run goes alone; a deleted run leaves every combined run, and one left with fewer than two runs is deleted |
 | `POST /combined/check` | `{job_ids}` → `{ok, members, settings_hash, differences: [{field, values: [{job_id, value}]}], repeated_questions}` |
 | `POST /combined` | `{job_ids, title?}` → 201, the new combined run's `/runs` item. 422 for fewer than two runs, or `{detail, differences}` when they differ |
@@ -246,6 +250,66 @@ The pairs of `/generated`, `/pairs` and `/pairs/{qa}` carry `writer_call` and
 place, read from whichever pair of the call stores them, else from the
 writer-call log (`report/pair_calls.py`).
 
+### Test sets
+
+Frozen questions with gold for measuring retrieval
+([retrieval-metrics.md](retrieval-metrics.md#test-sets)). Not tied to a
+target, so they live on the service routes; their texts do not, and are read
+through the console of the target the set was taken from.
+
+| Route | What it does |
+| --- | --- |
+| `GET /test-sets` | Every set: `id`, `name`, `version`, `corpus`, `notes`, `source`, `item_count`, `counts`, `digest`, `created_at` |
+| `GET /test-sets/{id}` | The set and its items without texts: `position`, `qa_id`, `job_id`, `kind`, `expected_behavior`, `control`, `gold_level`, `articles` (`file_name`, `fingerprint`), `evidence_items` |
+| `POST /test-sets` | `{name, version?, corpus?, notes?, target?, jobs?, statuses?, kinds?, created_from?, created_to?, exclude?, derive_evidence?}` → 201, the set. 422 when nothing is selected or a job is unknown; 409 when the name and version exist |
+| `POST /test-sets/import` | `{document, name?, version?}`: an export → 201; the same set already here → 200; the name and version with other items → 409 |
+| `DELETE /test-sets/{id}` | 204; 409 while something refers to the set |
+| `GET /console/test-sets` | The sets taken from this target's questions (an imported set is none) |
+| `GET /console/test-sets/{id}` | One of them with its items: `question`, `answer`, `gold` |
+| `GET /console/test-sets/{id}/export` | Its JSON export |
+| `POST /console/test-sets` | Create from this target's questions; the body as above without `target` |
+| `DELETE /console/test-sets/{id}` | Delete one of them |
+
+### Search comparisons
+
+A test set searched on targets, retrieval only
+([retrieval-metrics.md](retrieval-metrics.md#search-comparison)). The job
+has kind `comparison` and an empty `target`, so it is in no target's job list.
+
+| Route | What it does |
+| --- | --- |
+| `POST /comparisons` | `{test_set_id, targets, name?, notes?}`, baseline first → 202, the comparison with its queued `job`. 422 for an unknown set or target, no or repeated targets |
+| `GET /comparisons` | Every comparison, newest first, with its job and `headline` (Recall@5 by article and by answer per target) |
+| `GET /comparisons/{id}` | The comparison, `targets` (search profile and its fingerprints, settings, mode, error), `job`, `summary` (null while the job is active) |
+| `GET /comparisons/{id}/questions?returned=` | Per item (`position`, `qa_id`, `kind`, `control`, `gold_level`, `gold_files`, `has_passage`) and target: `status`, `first_article`, `first_answer`, `latency_ms`, `error`; `returned=true` adds the results (file, chunk id, score) |
+| `POST /comparisons/{id}/cancel` | Ask its job to stop; 409 when finished |
+| `DELETE /comparisons/{id}` | 204, with its rows and job; 409 while the job is active |
+| `GET /console/comparisons` | Comparisons that measured the session's target |
+| `GET /console/comparisons/{id}/questions` | The matrix with `question`, `answer` and the results' texts |
+| `GET /console/comparisons/{id}/export.xlsx` | The Excel export |
+| `GET /console/comparisons/{id}/report.docx` | The report document: conclusion, summary, recall by depth, quality against search time, by kind, profiles. Figures only, no texts |
+
+### Search quality over time
+
+A run with `retrieval_eval` on measures the endpoint's search on the questions
+it screened ([retrieval-metrics.md](retrieval-metrics.md#inside-a-run-retrieval_eval)).
+`retrieval` on the run report and each history point have one shape:
+
+| Field | What it is |
+| --- | --- |
+| `eval_id`, `job_id` | The eval; its job (null from the CLI) |
+| `measured_at`, `finished_at` | When it started and ended |
+| `metrics_version`, `depth`, `k` | Definitions version, search depth (20), the k shown (5) |
+| `questions`, `measured`, `search_errors`, `excluded` | Questions taken, searched, failed (not misses), left out by `article_missing` / `article_changed` |
+| `by_article`, `by_answer` | `questions`, `recall` (Recall@k), `recall_ci`, `mrr`, `mrr_ci` (95% bootstrap `[low, high]`) |
+| `latency_ms` | `n`, `mean`, `p50`, `p95` of the searches |
+| `profile_fingerprint`, `settings_fingerprint`, `corpus_fingerprint` | Points with one `settings_fingerprint` searched the same way; a changed `corpus_fingerprint` with the same settings is corpus growth |
+| `profile_error`, `files_checked`, `error` | Why the profile is missing; whether article status was checked; why nothing was searched |
+
+A history point adds `corpus_documents`. Only finished evals are points; they
+stay when the target or the job is deleted. The Space proxies the console
+route as `GET /benchmarks/endpoints/{slug}/report/retrieval-history`.
+
 ## The model provider
 
 `/capabilities` describes the provider without the key: address, app name,
@@ -294,7 +358,8 @@ failed passes: `{model, arm, block, reason, expected, recorded}` — `expected`
 the questions the pass was to ask (null when unknown), `recorded` the
 questions this job recorded an answer to in that pass.
 
-`kind` is `pipeline` (`/runs`), `filter`, `judge` or `reask` (`/reasks`).
+`kind` is `pipeline` (`/runs`), `filter`, `judge`, `reask` (`/reasks`) or
+`comparison` (`/comparisons`).
 Stopping is a request:
 the run finishes the current question and exits. A job whose priced calls reach
 `max_job_usd` (instrument layer; default 100, 0 — no cap) is stopped the same
@@ -324,6 +389,8 @@ launch that searched in only one of the two arms
 | `reask_refused: …` | A re-ask's runs can no longer be re-asked (deleted, settings no longer reproducible) |
 | `target_gone` | The target was deleted |
 | `service_restarted` | The process restarted mid-job |
+| `search_errors: …` | A comparison: searches failed (counts per target, the first error) |
+| `target_failed: …` | A comparison: a target was not measured |
 
 `error` also carries, per pass, `<pass>: the endpoint failed on N questions
 (technical failures, not retrieval misses): <first error>` when the endpoint
@@ -384,6 +451,9 @@ Every pipeline, filter and judge job keeps in `params`:
 | `documents_missing` | Those the index did not hold |
 | `settings_snapshot` | The effective settings of the launch, secrets left out |
 | `settings_hash` | sha256 of the snapshot's canonical JSON without the fields in `job_params.HASH_EXCLUDED` (scope, volume, spending caps, schedules, execution and plumbing): one hash, one methodology |
+| `search_profile` | Measuring launches only (a pipeline that evaluates, a re-ask): the endpoint's search profile the Space returned at launch — index, search settings, corpus (`GET /api/v1/endpoints/{slug}/search-profile`, Space docs `benchmarks.md`) |
+| `search_profile_fingerprint` | Its `fingerprint`: runs with one value searched the same corpus the same way |
+| `search_profile_error` | Instead of the two above when the Space gave no profile; the launch goes on |
 
 ### Re-asks
 

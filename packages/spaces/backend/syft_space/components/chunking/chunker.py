@@ -11,16 +11,23 @@ funnel into the same extraction + chunking helpers here, so they
 produce identical chunks.
 """
 
+from __future__ import annotations
+
 import hashlib
 import logging
 import shutil
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
 from syft_space.components.embeddings.hf_imports import ensure_transformers
+from syft_space.components.embeddings.registry import (
+    DEFAULT_EMBEDDING_MODEL,
+    get_embedding_model,
+)
 from syft_space.components.shared.ingest_types import IngestFile
 from syft_space.config import app_settings
 
@@ -37,13 +44,41 @@ IMAGE_ENDPOINT_PREFIX = "/api/v1/datasets"
 # HF tokenizer. See _build_hybrid_chunker.
 _TABULAR_EXTS = {".csv", ".xls", ".xlsx"}
 
-# Docling's default prose tokenizer. max_tokens is all-MiniLM-L6-v2's
-# max_seq_length, passed explicitly so docling does not fetch the config to
-# read it. It only sizes chunks: the embedder (multilingual-e5-large, see the
-# ChromaDB store) has a 512-token window, and this WordPiece tokenizer splits
-# non-English text into more tokens than E5's, so a 256-token chunk always fits.
-_PROSE_TOKENIZER_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-_PROSE_TOKENIZER_MAX_TOKENS = 256
+
+@dataclass(frozen=True)
+class ChunkingSpec:
+    """How one dataset's documents are cut into chunks.
+
+    ``model`` names the tokenizer that sizes them: the dataset's embedding
+    model, so the size means the same to the chunker and the embedder, except
+    for a legacy dataset, which keeps the original chunker's.
+    ``chunk_tokens`` includes ``overlap_tokens``: each chunk after the first
+    starts with the tail of the one before it.
+    """
+
+    model: str
+    chunk_tokens: int
+    overlap_tokens: int = 0
+
+    @classmethod
+    def for_model(
+        cls, model: str, chunk_tokens: int | None = None, overlap_tokens: int = 0
+    ) -> ChunkingSpec:
+        spec = get_embedding_model(model)
+        return cls(
+            model=spec.name,
+            chunk_tokens=chunk_tokens or spec.default_chunk_tokens,
+            overlap_tokens=overlap_tokens,
+        )
+
+    @property
+    def split_tokens(self) -> int:
+        """What the splitter aims for, leaving room for the overlap."""
+        return self.chunk_tokens - self.overlap_tokens
+
+
+def default_chunking() -> ChunkingSpec:
+    return ChunkingSpec.for_model(DEFAULT_EMBEDDING_MODEL)
 
 
 def _heuristic_count_tokens(text: str) -> int:
@@ -114,12 +149,12 @@ def _extract_pictures_and_chunks(
     return chunks
 
 
-def _heuristic_tokenizer():
+def _heuristic_tokenizer(max_tokens: int):
     """A dependency-free ~4-chars/token counter — no model, no network."""
     from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
 
     class _HeuristicTokenizer(BaseTokenizer):
-        max_tokens: int = _PROSE_TOKENIZER_MAX_TOKENS
+        max_tokens: int
 
         def count_tokens(self, text: str) -> int:
             return _heuristic_count_tokens(text)
@@ -132,28 +167,32 @@ def _heuristic_tokenizer():
             # result as a token-counter callable, so return the counter itself.
             return _heuristic_count_tokens
 
-    return _HeuristicTokenizer()
+    return _HeuristicTokenizer(max_tokens=max_tokens)
 
 
-def _build_prose_tokenizer():
-    """Load the prose tokenizer, or None if it cannot be had.
+def _build_prose_tokenizer(model: str, max_tokens: int):
+    """Load ``model``'s tokenizer for chunking, or None if it cannot be had.
 
-    Never attaches a credential: the repo is public, so a token buys nothing,
-    while an expired one makes the Hub answer 401 — which transformers
-    re-raises as a fatal RepositoryNotFoundError even when every file is
-    already cached.
+    ``max_tokens`` is passed explicitly so docling does not fetch the config
+    to read it. Never attaches a credential: the repo is public, so a token
+    buys nothing, while an expired one makes the Hub answer 401 — which
+    transformers re-raises as a fatal RepositoryNotFoundError even when every
+    file is already cached.
     """
     ensure_transformers()
     from docling_core.transforms.chunker.tokenizer.huggingface import (
         HuggingFaceTokenizer,
     )
 
+    extra = _hf_options(model)
+
     def load(local_files_only: bool):
         return HuggingFaceTokenizer.from_pretrained(
-            model_name=_PROSE_TOKENIZER_MODEL,
-            max_tokens=_PROSE_TOKENIZER_MAX_TOKENS,
+            model_name=model,
+            max_tokens=max_tokens,
             token=False,
             local_files_only=local_files_only,
+            **extra,
         )
 
     try:
@@ -161,7 +200,9 @@ def _build_prose_tokenizer():
     except Exception:
         # An empty cache is the ordinary first-run case, so this is not yet a
         # problem — but record why, since a corrupt cache lands here too.
-        logger.error("Prose tokenizer not loadable from cache.", exc_info=True)
+        logger.error(
+            "Prose tokenizer %s not loadable from cache.", model, exc_info=True
+        )
 
     try:
         return load(local_files_only=False)
@@ -169,21 +210,28 @@ def _build_prose_tokenizer():
         logger.warning(
             "Prose tokenizer %s unavailable; chunking with the heuristic "
             "counter, which sizes chunks approximately.",
-            _PROSE_TOKENIZER_MODEL,
+            model,
             exc_info=True,
         )
         return None
 
 
-def _build_hybrid_chunker(heuristic: bool):
+def _hf_options(model: str) -> dict[str, Any]:
+    try:
+        return get_embedding_model(model).hf_options()
+    except ValueError:
+        return {}
+
+
+def _build_hybrid_chunker(heuristic: bool, spec: ChunkingSpec | None = None):
     """Build a HybridChunker with either the accurate or the heuristic tokenizer.
 
     Two tokenizers, picked by content kind:
 
-    - ``heuristic=False`` (prose: PDF/DOCX/HTML/...) — the
-      ``all-MiniLM-L6-v2`` tokenizer, from the local HF cache when it is warm.
-      Accurate token sizing, so no chunk gets silently truncated at embed time.
-      Wedge-safe here because only a single multi-megabyte *table* item is
+    - ``heuristic=False`` (prose: PDF/DOCX/HTML/...) — the embedding model's
+      own tokenizer, from the local HF cache when it is warm. Accurate token
+      sizing, so no chunk gets silently truncated at embed time. Wedge-safe
+      here because only a single multi-megabyte *table* item is
       pathologically slow to tokenise, and prose documents don't contain one.
       Falls back to the heuristic counter if the tokenizer cannot be loaded, so
       a Hub problem costs chunk precision rather than the whole ingestion.
@@ -193,17 +241,61 @@ def _build_hybrid_chunker(heuristic: bool):
       its serialisation with a real tokenizer wedges (600s+), so the heuristic
       keeps it fast. Tabular text runs well above 4 chars/token, so the count
       over-estimates and never under-splits into truncated chunks.
-
-    (Embeddings load their own model in the ChromaDB store, see EMBEDDING_MODEL.)
     """
     from docling_core.transforms.chunker import HybridChunker
 
+    spec = spec or default_chunking()
     if not heuristic:
-        tokenizer = _build_prose_tokenizer()
+        tokenizer = _build_prose_tokenizer(spec.model, spec.split_tokens)
         if tokenizer is not None:
             return HybridChunker(tokenizer=tokenizer)
 
-    return HybridChunker(tokenizer=_heuristic_tokenizer())
+    return HybridChunker(tokenizer=_heuristic_tokenizer(spec.split_tokens))
+
+
+def _tail(text: str, n_tokens: int, hf_tokenizer: Any | None) -> str:
+    """The last ``n_tokens`` of ``text``, cut on a token boundary.
+
+    Without a fast tokenizer (offsets) the heuristic ~4 chars/token applies.
+    """
+    if n_tokens <= 0 or not text:
+        return ""
+    if hf_tokenizer is not None and getattr(hf_tokenizer, "is_fast", False):
+        offsets = hf_tokenizer(
+            text, add_special_tokens=False, return_offsets_mapping=True
+        )["offset_mapping"]
+        if len(offsets) <= n_tokens:
+            return text
+        return text[offsets[-n_tokens][0] :].lstrip()
+    return text[-n_tokens * 4 :].lstrip()
+
+
+def _apply_overlap(
+    chunks: list[dict[str, Any]], n_tokens: int, hf_tokenizer: Any | None
+) -> list[dict[str, Any]]:
+    """Start each chunk after the first with the tail of the one before it.
+
+    The tail goes after the headings in ``embedding_text``, where the
+    chunk's own text starts.
+    """
+    if n_tokens <= 0:
+        return chunks
+    previous = [chunk["text"] for chunk in chunks]
+    for i in range(1, len(chunks)):
+        tail = _tail(previous[i - 1], n_tokens, hf_tokenizer)
+        if not tail:
+            continue
+        chunk = chunks[i]
+        text = chunk["text"]
+        joined = f"{tail}\n{text}"
+        embedding_text = chunk["embedding_text"]
+        if embedding_text.endswith(text):
+            embedding_text = embedding_text[: len(embedding_text) - len(text)] + joined
+        else:
+            embedding_text = f"{tail}\n{embedding_text}"
+        chunk["text"] = joined
+        chunk["embedding_text"] = embedding_text
+    return chunks
 
 
 def _get_pdf_page_count(pdf_path: Path) -> int:
@@ -263,12 +355,13 @@ class DoclingBackend(Protocol):
         images_dir: Path,
         doc_id: str,
         get_chunker: Callable[[], Any],
+        chunking: ChunkingSpec | None = None,
     ) -> list[dict[str, Any]]:
         """Convert ``file`` into chunk dicts, saving pictures to ``images_dir``.
 
         ``get_chunker`` lazily returns the HybridChunker appropriate for
-        the file's content kind (backends that chunk elsewhere — e.g. the
-        PDF subprocess worker — may never call it).
+        the file's content kind. A backend that chunks elsewhere — the PDF
+        subprocess worker — builds its own from ``chunking`` instead.
         """
         ...
 
@@ -313,12 +406,13 @@ class DocumentChunker:
     """Shared docling conversion + HybridChunker pipeline for all dataset types.
 
     Handles document conversion (through the resolved ``DoclingBackend``),
-    tokenizer-aware chunking, and image extraction. Backend and chunkers
-    are lazily initialized and shared across instances via class-level
-    locks.
+    tokenizer-aware chunking, and image extraction. The backend and the
+    chunkers are lazily initialized and shared across instances; chunkers
+    are cached per ``ChunkingSpec``, so datasets with different models or
+    sizes share a process.
 
     Usage:
-        chunker = DocumentChunker()
+        chunker = DocumentChunker(ChunkingSpec.for_model(model))
         chunks = chunker.parse_document(file)
         # Each chunk is a dict with: text, embedding_text, doc_id,
         # page_numbers, headings, picture_ids, file_name, file_type, file_size
@@ -329,10 +423,12 @@ class DocumentChunker:
 
     # Shared across all instances
     _backend: DoclingBackend | None = None
-    # Two chunkers: the accurate HF tokenizer for prose, the fast heuristic for
-    # tabular sources (see _build_hybrid_chunker). Lazily built and cached.
-    _chunker_prose = None
-    _chunker_tabular = None
+    # Keyed by (spec, tabular): the accurate HF tokenizer for prose, the fast
+    # heuristic for tabular sources (see _build_hybrid_chunker).
+    _chunkers: dict[tuple[ChunkingSpec, bool], Any] = {}
+
+    def __init__(self, spec: ChunkingSpec | None = None) -> None:
+        self.spec = spec or default_chunking()
 
     def _get_backend(self) -> DoclingBackend:
         """Lazily resolve+cache the conversion backend (see _resolve_backend).
@@ -346,28 +442,21 @@ class DocumentChunker:
         return DocumentChunker._backend
 
     def _get_chunker(self, tabular: bool):
-        """Lazily build+cache the HybridChunker for this content kind.
+        """Lazily build+cache the HybridChunker for this spec and content kind.
 
         ``tabular`` selects the fast heuristic tokenizer (CSV/XLSX); otherwise
-        the accurate HF tokenizer (prose). Thread-safe via double-checked
+        the model's HF tokenizer (prose). Thread-safe via double-checked
         locking.
         """
-        if tabular:
-            if DocumentChunker._chunker_tabular is None:
-                with self._chunker_lock:
-                    if DocumentChunker._chunker_tabular is None:
-                        DocumentChunker._chunker_tabular = _build_hybrid_chunker(
-                            heuristic=True
-                        )
-            return DocumentChunker._chunker_tabular
-
-        if DocumentChunker._chunker_prose is None:
+        key = (self.spec, tabular)
+        chunker = DocumentChunker._chunkers.get(key)
+        if chunker is None:
             with self._chunker_lock:
-                if DocumentChunker._chunker_prose is None:
-                    DocumentChunker._chunker_prose = _build_hybrid_chunker(
-                        heuristic=False
-                    )
-        return DocumentChunker._chunker_prose
+                chunker = DocumentChunker._chunkers.get(key)
+                if chunker is None:
+                    chunker = _build_hybrid_chunker(heuristic=tabular, spec=self.spec)
+                    DocumentChunker._chunkers[key] = chunker
+        return chunker
 
     @staticmethod
     def get_page_images_dir(collection_name: str, doc_id: str) -> Path:
@@ -427,12 +516,19 @@ class DocumentChunker:
         if images_dir.exists():
             shutil.rmtree(images_dir, ignore_errors=True)
 
-        def get_chunker():
-            return self._get_chunker(tabular=ext in _TABULAR_EXTS)
+        tabular = ext in _TABULAR_EXTS
 
-        return self._get_backend().convert_to_chunks(
-            file, images_dir, doc_id, get_chunker
+        def get_chunker():
+            return self._get_chunker(tabular=tabular)
+
+        chunks = self._get_backend().convert_to_chunks(
+            file, images_dir, doc_id, get_chunker, chunking=self.spec
         )
+        if tabular or self.spec.overlap_tokens <= 0:
+            return chunks
+        tokenizer = self._get_chunker(tabular=False).tokenizer
+        hf_tokenizer = getattr(tokenizer, "tokenizer", None)
+        return _apply_overlap(chunks, self.spec.overlap_tokens, hf_tokenizer)
 
     def purge_page_images(self, collection_name: str) -> None:
         """Purge all page images for a collection."""

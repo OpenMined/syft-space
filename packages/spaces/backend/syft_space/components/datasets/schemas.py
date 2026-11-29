@@ -1,6 +1,7 @@
 """Dataset API schemas for request/response models."""
 
 from datetime import datetime
+from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from syft_space.components.dataset_types.redaction import redact_config
 from syft_space.components.datasets.entities import ProvisionerStatus
+from syft_space.components.datasets.reingest_state import ReingestMode, ReingestState
 from syft_space.components.shared.domain_types import HealthcheckStatus
 from syft_space.components.sources.interfaces import SourceItem
 
@@ -105,7 +107,10 @@ class UpdateDatasetRequest(BaseModel):
     schema prints them, and only keys the schema flags ``editable``. A key
     set to ``null`` is removed; a key left out keeps its stored value. A
     secret dict (Weaviate ``headers``) is merged per entry: ``null`` keeps
-    that entry, a string replaces it, a missing entry is removed.
+    that entry, a string replaces it, a missing entry is removed. Index
+    settings (schema ``section: index``) are edited against the pending ones
+    when a re-ingest is already due, and are saved as pending; edits that
+    bring them back to the applied values clear the pending state.
     """
 
     name: str | None = Field(
@@ -283,6 +288,56 @@ class SelectionIdsResponse(BaseModel):
     item_ids: list[str] = Field(..., description="All selected item ids")
 
 
+class IndexState(str, Enum):
+    """Whether the collection is built with the dataset's index settings."""
+
+    CURRENT = "current"
+    # Index settings were edited: ingest and search keep the ones in
+    # ``configuration`` until a re-ingest applies ``pending_index_settings``.
+    REINGEST_REQUIRED = "reingest_required"
+    # A new collection is being built; search uses the old one until the swap.
+    REINGESTING = "reingesting"
+    # The build ended without being swapped in; search uses the old collection.
+    REINGEST_FAILED = "reingest_failed"
+
+    @classmethod
+    def of(cls, dataset: "Dataset") -> "IndexState":
+        if dataset.reingest_state == ReingestState.REINGESTING.value:
+            return cls.REINGESTING
+        if dataset.reingest_state == ReingestState.FAILED.value:
+            return cls.REINGEST_FAILED
+        return cls.REINGEST_REQUIRED if dataset.pending_index_settings else cls.CURRENT
+
+
+class ReingestProgress(BaseModel):
+    """How far a dataset's re-ingest got."""
+
+    mode: ReingestMode = Field(
+        ...,
+        description=(
+            "rebuild: every item is fetched and chunked again; reembed: the "
+            "stored chunks are embedded again"
+        ),
+    )
+    started_at: datetime | None = Field(None, description="When it started")
+    done: int = Field(0, description="Items (rebuild) or documents (reembed) done")
+    total: int = Field(0, description="Items or documents to do")
+    error: str | None = Field(None, description="Why it was not swapped in")
+
+    @classmethod
+    def of(cls, dataset: "Dataset") -> "ReingestProgress | None":
+        job = dataset.reingest_job
+        if not dataset.reingest_state or not job:
+            return None
+        return cls(
+            mode=job.get("mode", ReingestMode.REBUILD.value),
+            started_at=job.get("started_at"),
+            done=job.get("done", 0),
+            total=job.get("total", 0),
+            error=job.get("error"),
+        )
+
+
 class DatasetResponse(BaseModel):
     """Response model for dataset details."""
 
@@ -295,6 +350,19 @@ class DatasetResponse(BaseModel):
     filterable_fields: list[str] | None = Field(
         default=None,
         description="Fields a query may filter on; null means every filterable field",
+    )
+    index_state: IndexState = Field(
+        default=IndexState.CURRENT, description="Whether a re-ingest is due"
+    )
+    pending_index_settings: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Index settings saved but not applied yet; ``configuration`` holds "
+            "the ones ingest and search use"
+        ),
+    )
+    reingest: ReingestProgress | None = Field(
+        default=None, description="The running or failed re-ingest, if any"
     )
     provisioner_state: ProvisionerStateResponse | None = Field(
         None, description="Provisioner state"
@@ -342,6 +410,9 @@ class DatasetResponse(BaseModel):
             summary=dataset.summary,
             tags=dataset.tags,
             filterable_fields=dataset.filterable_fields,
+            index_state=IndexState.of(dataset),
+            pending_index_settings=dataset.pending_index_settings,
+            reingest=ReingestProgress.of(dataset),
             provisioner_state=provisioner_state_response,
             created_at=dataset.created_at,
             updated_at=dataset.updated_at,
@@ -359,6 +430,15 @@ class DatasetListItem(BaseModel):
     tags: str = Field(..., description="Comma-separated tags")
     filterable_fields: list[str] | None = Field(
         default=None, description="Fields a query may filter on; null means all"
+    )
+    index_state: IndexState = Field(
+        default=IndexState.CURRENT, description="Whether a re-ingest is due"
+    )
+    pending_index_settings: dict[str, Any] | None = Field(
+        default=None, description="Index settings saved but not applied yet"
+    )
+    reingest: ReingestProgress | None = Field(
+        default=None, description="The running or failed re-ingest, if any"
     )
     created_at: datetime = Field(..., description="Creation timestamp")
     connected_endpoints: list[EndpointListItem] = Field(
@@ -409,6 +489,9 @@ class DatasetListItem(BaseModel):
             summary=dataset.summary,
             tags=dataset.tags,
             filterable_fields=dataset.filterable_fields,
+            index_state=IndexState.of(dataset),
+            pending_index_settings=dataset.pending_index_settings,
+            reingest=ReingestProgress.of(dataset),
             created_at=dataset.created_at,
             connected_endpoints=dataset.endpoints,
             provisioner_status=provisioner_status_response,

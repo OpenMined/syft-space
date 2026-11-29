@@ -9,6 +9,7 @@ nobody declared fails here instead of reaching a hub user.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -206,6 +207,7 @@ class _Collection:
 
 def _chroma() -> ChromaDBLocalVectorStore:
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
+    store.config = SimpleNamespace(collection_name="t", hybrid_mode="off")
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
     return store
 

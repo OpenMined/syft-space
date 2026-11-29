@@ -80,6 +80,7 @@ uv run syft-benchmark audit docs --out reports/audit.jsonl
 | `export-judging` / `import-judging` | judging through a chat, without an API | [05-judging](docs/05-judging.md) |
 | `report` | metrics; `--docx` writes a document with charts | [06-report](docs/06-report.md) |
 | `audit <space>` | export the raw records; `--job`, `--judge`, `--no-context` | [07-audit](docs/07-audit.md) |
+| `test-set` | frozen questions with gold for retrieval: `create`, `list`, `export`, `import`, `delete` | [retrieval-metrics](docs/retrieval-metrics.md#test-sets) |
 | `cycle [--every 24h --at 03:00]` | the whole cycle from the command line | [docs/README](docs/README.md#4-the-command-line-cycle) |
 | `serve` | the control API, the queue and the schedule | [control-api](docs/control-api.md) |
 

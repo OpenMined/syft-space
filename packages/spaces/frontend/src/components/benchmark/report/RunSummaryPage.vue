@@ -88,6 +88,25 @@
       </span>
     </div>
 
+    <div
+      v-if="retrieval"
+      class="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-border bg-card px-4 py-3 text-sm"
+      data-testid="run-retrieval"
+    >
+      <Hint :text="retrieval.tip">
+        <span class="cursor-help font-medium">Search quality</span>
+      </Hint>
+      <span data-testid="retrieval-article"
+        >Source article in the top 5: <b class="font-semibold">{{ retrieval.article }}</b></span
+      >
+      <span v-if="retrieval.answer" data-testid="retrieval-answer"
+        >Answer in the top 5: <b class="font-semibold">{{ retrieval.answer }}</b></span
+      >
+      <span v-if="retrieval.failed" class="text-amber-700 dark:text-amber-400">
+        {{ count(retrieval.failed) }} searches failed
+      </span>
+    </div>
+
     <p v-if="buildOnly" class="text-sm text-muted-foreground" data-testid="build-only">
       No model was asked: this run only wrote questions. See
       <RouterLink :to="methodLocation(jobId)" class="text-primary hover:underline"
@@ -320,6 +339,7 @@ import { modelName, REGRADE_TIP, regradeText, vendorName } from './labels'
 import { methodLocation, modelLocation, runLocation } from './routing'
 import { runHeading, triggerLabel } from './combined'
 import { reaskName } from './reask'
+import { retrievalLine } from './retrieval'
 import { saveRunExport } from './useRunReport'
 import {
   otherNotAsked,
@@ -358,6 +378,7 @@ const cost = computed(() => (data.value ? customerCost(data.value.method) : null
 const parts = computed(() => (data.value ? costParts(data.value.method) : null))
 const removed = computed(() => (data.value ? webRemoved(data.value) : null))
 const other = computed(() => (data.value ? otherNotAsked(data.value) : null))
+const retrieval = computed(() => retrievalLine(data.value?.retrieval))
 
 /** Unsigned whole points: 47 → `47`, −5 → `−5`. */
 function bare(x: number): string {

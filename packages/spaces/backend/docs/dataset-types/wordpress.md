@@ -18,6 +18,8 @@ only read publicly, use [RSS](./rss.md).
 | `userAgent` | no | Syft Space's | no | Override when a site firewall expects a specific value |
 | `collectionName` | auto | generated | no | ChromaDB collection to write into |
 | `httpPort` | no | auto | no | Port of the local ChromaDB server |
+| index settings | no | see [Index and search settings](./README.md#index-and-search-settings) | pending until re-ingest | Embedding model, chunk size and overlap, HNSW build parameters |
+| search settings | no | see [Index and search settings](./README.md#index-and-search-settings) | yes | HNSW `ef_search` |
 
 A trailing `/wp-json` on the site URL is trimmed for you.
 

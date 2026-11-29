@@ -134,6 +134,11 @@
                 ></span>
                 {{ dataset.status === 'running' ? 'Running' : 'Stopped' }}
               </Badge>
+              <Hint v-if="indexBadge" :text="indexBadgeHint">
+                <Badge variant="outline" :class="indexBadgeClass" data-testid="reingest-badge">
+                  {{ indexBadge }}
+                </Badge>
+              </Hint>
               <span class="text-xs text-muted-foreground">·</span>
               <span class="body-sm text-muted-foreground font-mono">{{ dataset.dtype }}</span>
               <template v-if="getDatasetManagement() === 'Self-managed'">
@@ -371,6 +376,129 @@
                   {{ formatConfigValue(key, value) }}
                 </span>
               </div>
+
+              <template v-if="indexRows.length > 0">
+                <div class="flex items-center gap-1.5 border-t border-border pt-4">
+                  <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Index
+                  </span>
+                  <InfoTip :text="INDEX_HINT" />
+                  <Hint :text="reingesting ? EDIT_WHILE_REINGESTING_HINT : null">
+                    <span class="ml-auto">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        class="h-7 px-2"
+                        aria-label="Edit index settings"
+                        data-testid="edit-index"
+                        :disabled="reingesting"
+                        @click="showIndexDialog = true"
+                      >
+                        <Pencil class="h-3.5 w-3.5" />
+                      </Button>
+                    </span>
+                  </Hint>
+                </div>
+                <div
+                  v-for="row in indexRows"
+                  :key="row.key"
+                  class="flex justify-between items-center gap-4"
+                  :data-testid="`index-${row.key}`"
+                >
+                  <span class="body-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
+                    {{ row.label }}
+                    <InfoTip v-if="row.hint" :text="row.hint" />
+                  </span>
+                  <span
+                    class="body-sm font-mono text-foreground truncate text-right"
+                    :title="
+                      pendingValues[row.key]
+                        ? `${row.value} now, ${pendingValues[row.key]} after re-ingest`
+                        : row.value
+                    "
+                  >
+                    {{ row.value }}
+                    <template v-if="pendingValues[row.key]">
+                      →
+                      <span class="text-amber-700 dark:text-amber-400">{{
+                        pendingValues[row.key]
+                      }}</span>
+                    </template>
+                  </span>
+                </div>
+                <div v-if="reingesting" class="space-y-1.5" data-testid="reingest-progress">
+                  <div class="flex justify-between items-center gap-4 body-sm">
+                    <span class="text-muted-foreground flex items-center gap-1.5">
+                      Re-ingesting
+                      <InfoTip :text="REINGESTING_HINT" />
+                    </span>
+                    <span class="font-mono text-foreground">{{ reingestProgress }}</span>
+                  </div>
+                  <div class="h-1.5 rounded-full bg-muted overflow-hidden">
+                    <div
+                      class="h-full bg-primary transition-all"
+                      :style="{ width: `${reingestPercentDone ?? 0}%` }"
+                    />
+                  </div>
+                </div>
+                <div v-else class="flex justify-end gap-2">
+                  <Button
+                    v-if="hasPending"
+                    variant="outline"
+                    size="sm"
+                    :disabled="isDiscarding"
+                    data-testid="discard-pending"
+                    @click="discardPending"
+                  >
+                    Discard changes
+                  </Button>
+                  <Hint :text="REINGEST_ACTION_HINT">
+                    <span>
+                      <Button
+                        size="sm"
+                        :variant="reingestDue ? 'default' : 'outline'"
+                        data-testid="reingest"
+                        @click="showReingestDialog = true"
+                      >
+                        Re-ingest
+                      </Button>
+                    </span>
+                  </Hint>
+                </div>
+              </template>
+
+              <template v-if="searchRows.length > 0">
+                <div class="flex items-center gap-1.5 border-t border-border pt-4">
+                  <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Search
+                  </span>
+                  <InfoTip :text="SEARCH_HINT" />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="ml-auto h-7 px-2"
+                    aria-label="Edit search settings"
+                    data-testid="edit-search"
+                    @click="showSearchDialog = true"
+                  >
+                    <Pencil class="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <div
+                  v-for="row in searchRows"
+                  :key="row.key"
+                  class="flex justify-between items-center gap-4"
+                  :data-testid="`search-${row.key}`"
+                >
+                  <span class="body-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
+                    {{ row.label }}
+                    <InfoTip v-if="row.hint" :text="row.hint" />
+                  </span>
+                  <span class="body-sm font-mono text-foreground truncate text-right">
+                    {{ row.value }}
+                  </span>
+                </div>
+              </template>
             </div>
           </div>
 
@@ -581,6 +709,29 @@
     </div>
   </div>
 
+  <IndexSettingsDialog
+    v-if="indexSettings"
+    v-model:open="showIndexDialog"
+    :schema="indexSettings"
+    :dataset="dataset"
+    @updated="handleSettingsUpdated"
+  />
+
+  <ReingestDialog
+    v-model:open="showReingestDialog"
+    :dataset="dataset"
+    @started="handleReingestStarted"
+  />
+
+  <SearchSettingsDialog
+    v-model:open="showSearchDialog"
+    :fields="searchSettings"
+    :hybrid="hybridSetting"
+    :model="appliedModel"
+    :dataset="dataset"
+    @updated="handleSettingsUpdated"
+  />
+
   <EditDatasetDialog
     v-model:open="showEditDialog"
     :dataset="editingDataset"
@@ -608,7 +759,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Database,
@@ -627,6 +778,7 @@ import {
   MoreVertical,
   Settings,
   Filter,
+  Pencil,
 } from 'lucide-vue-next'
 import DeleteConfirmationDialog from '@/components/DeleteConfirmationDialog.vue'
 import {
@@ -641,12 +793,37 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import IntegrationIcon from '@/components/IntegrationIcons.vue'
 import EditDatasetDialog, { type EditableDataset } from '@/components/EditDatasetDialog.vue'
+import IndexSettingsDialog from '@/components/IndexSettingsDialog.vue'
+import SearchSettingsDialog from '@/components/SearchSettingsDialog.vue'
+import ReingestDialog from '@/components/ReingestDialog.vue'
+import {
+  indexStateHint,
+  indexStateLabel,
+  reingestPercent,
+  reingestProgressText,
+} from '@/lib/reingest'
 import RepublishBanner from '@/components/RepublishBanner.vue'
 import type { RepublishTarget } from '@/composables/useRepublish'
 import AddSourceDialog from '@/components/AddSourceDialog.vue'
 import UtcStampHint from '@/components/UtcStampHint.vue'
+import Hint from '@/components/benchmark/Hint.vue'
+import InfoTip from '@/components/benchmark/InfoTip.vue'
 import { datasetsApi } from '@/api/endpoints/datasets'
 import { displayedConfiguration } from '@/lib/datasetConfig'
+import {
+  discardPendingPatch,
+  hybridField,
+  hybridSettingRow,
+  indexSchema,
+  MODEL_KEY,
+  pendingIndexValues,
+  resolvedIndexSettings,
+  searchFields,
+  searchSettingRows,
+  settingKeys,
+} from '@/lib/indexSettings'
+import { apiErrorMessage } from '@/lib/apiError'
+import { toast } from 'vue-sonner'
 import { describeAllowlist, filterRows } from '@/lib/filterableFields'
 import { ingestionApi } from '@/api/endpoints/ingestion'
 import type {
@@ -677,6 +854,10 @@ const datasetTypeInfo = ref<DatasetTypeInfoResponse | null>(null)
 const filterSchema = ref<FilterSchema | null>(null)
 const showEditDialog = ref(false)
 const editingDataset = ref<EditableDataset | null>(null)
+const showIndexDialog = ref(false)
+const showSearchDialog = ref(false)
+const isDiscarding = ref(false)
+const showReingestDialog = ref(false)
 const republishPending = ref<RepublishTarget[]>([])
 const showDeleteDialog = ref(false)
 const showAddSourceDialog = ref(false)
@@ -1102,10 +1283,134 @@ const getDisplayableConfig = () => {
   const config = dataset.value.configuration as Record<string, unknown>
   const schema = datasetTypeInfo.value?.config_schema ?? null
   const displayable = displayedConfiguration(schema, config)
-  // File paths are shown in the watched paths section.
+  // File paths are shown in the watched paths section, index and search settings below.
   delete displayable.filePaths
   delete displayable.ingestionPath
+  for (const key of settingKeys(schema?.properties)) delete displayable[key]
   return displayable
+}
+
+const INDEX_HINT =
+  'What the stored chunks are built with. A change is saved as pending and applies once every file is re-ingested.'
+const REINGEST_ACTION_HINT =
+  'Rebuilds the index with the pending settings, or the current ones if none are pending. Search keeps the current index until the new one is ready.'
+const REINGESTING_HINT =
+  'A new index is being built. Search uses the current one until it is ready, then switches over.'
+const EDIT_WHILE_REINGESTING_HINT = 'Index settings can be changed once the re-ingest ends.'
+const SEARCH_HINT =
+  'Applied to the next query, no re-ingest. Result count and similarity threshold are set per query.'
+const REINGEST_BADGE =
+  'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30 px-2.5 py-0.5 rounded-md'
+const REINGEST_FAILED_BADGE =
+  'bg-destructive/10 text-destructive border-destructive/30 px-2.5 py-0.5 rounded-md'
+// How often a running re-ingest's progress is refreshed.
+const REINGEST_POLL_MS = 3000
+
+const indexSettings = computed(() => indexSchema(datasetTypeInfo.value?.config_schema?.properties))
+const searchSettings = computed(() =>
+  searchFields(datasetTypeInfo.value?.config_schema?.properties),
+)
+const hybridSetting = computed(() => hybridField(datasetTypeInfo.value?.config_schema?.properties))
+const appliedModel = computed(() => {
+  const stored = dataset.value?.configuration[MODEL_KEY]
+  return stored ? String(stored) : indexSettings.value?.unsetMeans
+})
+const reingesting = computed(() => dataset.value?.index_state === 'reingesting')
+const hasPending = computed(() => !!dataset.value?.pending_index_settings)
+const reingestDue = computed(
+  () =>
+    dataset.value?.index_state === 'reingest_required' ||
+    dataset.value?.index_state === 'reingest_failed',
+)
+const indexBadge = computed(() =>
+  indexStateLabel(dataset.value?.index_state, dataset.value?.reingest),
+)
+const indexBadgeHint = computed(() =>
+  indexStateHint(dataset.value?.index_state, dataset.value?.reingest),
+)
+const indexBadgeClass = computed(() =>
+  dataset.value?.index_state === 'reingest_failed' ? REINGEST_FAILED_BADGE : REINGEST_BADGE,
+)
+const reingestProgress = computed(() => reingestProgressText(dataset.value?.reingest))
+const reingestPercentDone = computed(() => reingestPercent(dataset.value?.reingest))
+
+let reingestPoll: ReturnType<typeof setInterval> | null = null
+
+const stopReingestPoll = () => {
+  if (reingestPoll !== null) clearInterval(reingestPoll)
+  reingestPoll = null
+}
+
+// Only the dataset row and the ingestion counts: the rest of the page does not
+// change while the index is rebuilt.
+const refreshReingest = async () => {
+  if (!dataset.value) return
+  try {
+    const fresh = await datasetsApi.get(dataset.value.name)
+    if (!dataset.value || fresh.id !== dataset.value.id) return
+    dataset.value = {
+      ...dataset.value,
+      configuration: fresh.configuration,
+      index_state: fresh.index_state,
+      pending_index_settings: fresh.pending_index_settings,
+      reingest: fresh.reingest,
+    }
+    if (getDatasetManagement() === 'Self-managed') await loadIngestionData(fresh.id)
+  } catch (err) {
+    console.error('Failed to refresh the re-ingest:', err)
+  }
+}
+
+watch(reingesting, (running) => {
+  stopReingestPoll()
+  if (running) reingestPoll = setInterval(refreshReingest, REINGEST_POLL_MS)
+})
+
+onUnmounted(stopReingestPoll)
+
+const handleReingestStarted = async (updated: DatasetResponse) => {
+  toast.success('Re-ingest started')
+  await loadDataset(updated.name)
+}
+
+const indexRows = computed(() => {
+  if (!indexSettings.value || !dataset.value) return []
+  return resolvedIndexSettings(indexSettings.value, dataset.value.configuration)
+})
+
+const pendingValues = computed(() => {
+  if (!indexSettings.value || !dataset.value) return {}
+  return pendingIndexValues(
+    indexSettings.value,
+    dataset.value.configuration,
+    dataset.value.pending_index_settings,
+  )
+})
+
+const searchRows = computed(() => {
+  if (!dataset.value) return []
+  const rows = searchSettingRows(searchSettings.value, dataset.value.configuration)
+  if (hybridSetting.value)
+    rows.push(hybridSettingRow(hybridSetting.value, dataset.value.configuration))
+  return rows
+})
+
+const handleSettingsUpdated = async (updated: DatasetResponse) => {
+  await loadDataset(updated.name)
+}
+
+const discardPending = async () => {
+  if (!dataset.value || !indexSettings.value) return
+  isDiscarding.value = true
+  try {
+    const configuration = discardPendingPatch(indexSettings.value, dataset.value.configuration)
+    const updated = await datasetsApi.update(dataset.value.name, { configuration })
+    await loadDataset(updated.name)
+  } catch (err) {
+    toast.error(apiErrorMessage(err, 'Failed to discard the pending settings'))
+  } finally {
+    isDiscarding.value = false
+  }
 }
 
 const formatConfigKey = (key: string): string => {

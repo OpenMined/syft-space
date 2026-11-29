@@ -61,6 +61,7 @@ from syft_benchmark.generation.extractive import (
 )
 from syft_benchmark.generation.filter_stage import (
     FilterSummary,
+    Measure,
     Screening,
     filter_pending,
 )
@@ -1113,6 +1114,7 @@ class _Build:
         retrieve: Retriever | None,
         on_unit: Callable[[str, int, int, int], None] | None,
         on_progress: Callable[[str], None] | None,
+        measure: Measure | None = None,
     ) -> None:
         self.space = space
         self.conf = conf
@@ -1141,6 +1143,7 @@ class _Build:
                 slots=self.slots,
                 on_verdict=self.tell,
                 job_id=job,
+                measure=measure,
             )
             if screen
             else None
@@ -1526,6 +1529,7 @@ def generate_for_space(
     retrieve: Retriever | None = None,
     on_progress: Callable[[str], None] | None = None,
     doc_ids: Collection[str] | None = None,
+    measure: Measure | None = None,
 ) -> GenerationReport:
     """Build items from the not-yet-parsed material of one Space.
 
@@ -1566,6 +1570,7 @@ def generate_for_space(
             sized by its survival rate on this target, until
             ``top_up_max_usd`` is spent
         retrieve: What the control gate checks with when screening
+        measure: The ``retrieval_eval`` stage when screening; None — off
         on_progress: Told "written N · checked M · removed R" as the build goes
         doc_ids: Build only from these documents, in every dataset mode: the
             window is not applied, no new cohort is minted, and the set is
@@ -1729,6 +1734,7 @@ def generate_for_space(
         retrieve=retrieve,
         on_unit=on_unit,
         on_progress=on_progress,
+        measure=measure,
     )
     build.walk()
 
@@ -1784,6 +1790,7 @@ def filter_and_rotate(
     rotate_anyway: bool = False,
     job_id: str = "",
     doc_ids: Collection[str] | None = None,
+    measure: Measure | None = None,
 ) -> FilterSummary:
     """Screen pending pairs, then reconcile the window, the cohort and the cap.
 
@@ -1815,6 +1822,7 @@ def filter_and_rotate(
             only theirs instead of recomputing the set, then hold their control
             questions to ``control_max_share`` (``rotation.trim_control_share``);
             None — the whole Space
+        measure: The ``retrieval_eval`` stage; None — off
 
     Returns:
         What was screened, and what became of the window/cohort/cap once it
@@ -1858,6 +1866,7 @@ def filter_and_rotate(
         recheck_docs=in_window,
         job_id=job_id,
         documents=doc_ids,
+        measure=measure,
     )
     rechecked = report.web is not None and report.web.rechecked > 0
     if (

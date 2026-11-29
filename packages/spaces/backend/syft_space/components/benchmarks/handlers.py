@@ -648,6 +648,13 @@ class BenchmarkHandler:
             await console.raw("GET", f"/console/report/runs/{_seg(job_id)}")
         )
 
+    async def get_retrieval_history(
+        self, tenant: Tenant, slug: str, query: dict[str, Any]
+    ) -> dict[str, Any]:
+        console = await self._console(tenant, slug)
+        path = "/console/report/retrieval-history"
+        return _console_dict(await console.raw("GET", path, params=query))
+
     async def list_run_questions(
         self, tenant: Tenant, slug: str, job_id: str, query: dict[str, Any]
     ) -> dict[str, Any]:
@@ -713,6 +720,33 @@ class BenchmarkHandler:
         reply = await console.stream(f"/console/report/runs/{_seg(job_id)}/export.xlsx")
         _require(reply, _CONSOLE_SILENT)
         return cast(AsyncIterator[bytes], reply.data), reply.headers
+
+    # Test sets taken from this endpoint's questions.
+
+    async def list_test_sets(self, tenant: Tenant, slug: str) -> list[dict[str, Any]]:
+        console = await self._console(tenant, slug)
+        reply = await console.raw("GET", "/console/test-sets")
+        _require(reply, _CONSOLE_SILENT)
+        return reply.data if isinstance(reply.data, list) else []
+
+    async def get_test_set(
+        self, tenant: Tenant, slug: str, set_id: str
+    ) -> dict[str, Any]:
+        console = await self._console(tenant, slug)
+        return _console_dict(
+            await console.raw("GET", f"/console/test-sets/{_seg(set_id)}")
+        )
+
+    async def create_test_set(
+        self, tenant: Tenant, slug: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        console = await self._console(tenant, slug)
+        return _console_dict(await console.raw("POST", "/console/test-sets", body=body))
+
+    async def delete_test_set(self, tenant: Tenant, slug: str, set_id: str) -> None:
+        console = await self._console(tenant, slug)
+        reply = await console.raw("DELETE", f"/console/test-sets/{_seg(set_id)}")
+        _require(reply, _CONSOLE_SILENT)
 
     async def _console(self, tenant: Tenant, slug: str) -> BenchmarkClient:
         """A client carrying a fresh session token scoped to this endpoint's target."""

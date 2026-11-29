@@ -21,6 +21,8 @@ from syft_benchmark.report import stability
 from syft_benchmark.runs import endpoint_retriever, questionset
 from syft_benchmark.runs.execute import active_pairs, pick_pairs
 from syft_benchmark.runs.gate import evaluable, nothing_passed
+from syft_benchmark.runs.retrieval_eval import Evaluator
+from syft_benchmark.runs.retrieval_eval import line as retrieval_eval_line
 
 
 def generate(
@@ -205,6 +207,14 @@ def filter_cmd(
         int | None,
         typer.Option(help="How many pending pairs to screen; all by default"),
     ] = None,
+    retrieval_eval: Annotated[
+        bool | None,
+        typer.Option(
+            "--retrieval-eval/--no-retrieval-eval",
+            help="Measure the endpoint's search on the screened questions; "
+            "default — the setting",
+        ),
+    ] = None,
 ) -> None:
     """Stage 2: decide which pending pairs are fit to measure with.
 
@@ -214,6 +224,10 @@ def filter_cmd(
     existing verdict stands until the console overturns it by hand.
     """
     for node_conf, target in resolve_nodes(space):
+        measuring = (
+            node_conf.retrieval_eval if retrieval_eval is None else retrieval_eval
+        )
+        evaluator = Evaluator(target, node_conf) if measuring else None
         outcome = filter_and_rotate(
             target,
             generator=generator,
@@ -224,9 +238,13 @@ def filter_cmd(
             # endpoint, not to an abstract corpus, so the control gate is
             # checked against this same endpoint's own retrieval.
             retrieve=endpoint_retriever(target, node_conf),
+            measure=evaluator,
         )
+        figures = evaluator.finish() if evaluator is not None else None
         typer.echo(f"--- {target.name}")
         typer.echo(f"  {outcome.line()}")
+        if figures is not None:
+            typer.echo(f"  {retrieval_eval_line(figures)}")
         if outcome.rotation is not None:
             typer.echo(f"  set: {outcome.rotation.line()}")
         for note in outcome.notes[:10]:

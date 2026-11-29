@@ -80,6 +80,14 @@ class BenchmarkTargetRepository(AsyncBaseRepository[BenchmarkTarget]):
             )
             return list(rows.all())
 
+    async def list_for_tenant(self, tenant_id: UUID) -> list[BenchmarkTarget]:
+        """Every endpoint the tenant measures."""
+        async with self.db.get_session() as session:
+            rows = await session.exec(
+                select(BenchmarkTarget).where(BenchmarkTarget.tenant_id == tenant_id)
+            )
+            return list(rows.all())
+
     async def count_by_connection(self, tenant_id: UUID) -> dict[UUID, int]:
         """How many targets each of the tenant's connections measures, in one
         query; connections measuring none are absent."""

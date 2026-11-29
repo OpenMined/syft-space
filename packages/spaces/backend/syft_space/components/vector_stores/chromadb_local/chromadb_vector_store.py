@@ -8,20 +8,26 @@ which provides the source half of the binding.
 from __future__ import annotations
 
 import asyncio
-import threading
 from datetime import datetime, timezone
 from functools import lru_cache
 from types import ModuleType
-from typing import Any
+from typing import Any, Final
 
 from loguru import logger
 from pydantic import ValidationError
 
 from syft_space.components.chunking import (
+    ChunkingSpec,
     DocumentChunker,
     build_image_urls,
 )
-from syft_space.components.embeddings.hf_imports import ensure_transformers
+from syft_space.components.embeddings.embedder import get_embedder
+from syft_space.components.embeddings.registry import (
+    LEGACY_EMBEDDING_MODEL,
+    EmbeddingModelSpec,
+    get_embedding_model,
+)
+from syft_space.components.embeddings.sparse import SparseWeights
 from syft_space.components.shared import client_cache
 from syft_space.components.shared.domain_types import (
     HealthcheckResponse,
@@ -46,10 +52,25 @@ from syft_space.components.shared.search_types import (
     SearchResult,
 )
 from syft_space.components.shared.utils import ConfigSchemaGenerator
+from syft_space.components.vector_stores.chromadb_local import (
+    hybrid,
+    lexical_sync,
+)
+from syft_space.components.vector_stores.chromadb_local.content_fingerprint import (
+    CONTENT_SCHEME_KEY,
+    CONTENT_SHA256_KEY,
+    FINGERPRINT_SCHEME,
+    document_fingerprint,
+    header_lifted,
+)
 from syft_space.components.vector_stores.chromadb_local.external_provisioner import (
     ExternalChromaDBProvisioner,
 )
 from syft_space.components.vector_stores.chromadb_local.filters import build_where
+from syft_space.components.vector_stores.chromadb_local.lexical_index import (
+    ChunkRow,
+    LexicalIndex,
+)
 from syft_space.components.vector_stores.chromadb_local.list_migration import (
     migrate_collection,
 )
@@ -77,66 +98,6 @@ def _import_chromadb() -> ModuleType:
         raise ImportError("chromadb required") from e
 
 
-class _E5Embedder:
-    """Mean-pooled, L2-normalised embeddings from a multilingual E5 model.
-
-    Runs the Hugging Face checkpoint on CPU torch (already installed with
-    docling). Callers add the E5 ``query: `` / ``passage: `` prefixes.
-    """
-
-    def __init__(self) -> None:
-        import torch
-
-        ensure_transformers()
-        from transformers import AutoModel, AutoTokenizer
-
-        self._torch = torch
-        self._tokenizer = _load_hf(AutoTokenizer, EMBEDDING_MODEL)
-        self._model = _load_hf(AutoModel, EMBEDDING_MODEL).eval()
-
-    def __call__(self, texts: list[str]) -> list[list[float]]:
-        torch = self._torch
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), _EMBED_BATCH_SIZE):
-            batch = self._tokenizer(
-                texts[start : start + _EMBED_BATCH_SIZE],
-                max_length=_EMBED_MAX_TOKENS,
-                padding=True,
-                truncation=True,
-                return_tensors="pt",
-            )
-            with torch.inference_mode():
-                hidden = self._model(**batch).last_hidden_state
-            mask = batch["attention_mask"].unsqueeze(-1).to(hidden.dtype)
-            pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
-            pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
-            vectors.extend(pooled.tolist())
-        return vectors
-
-
-def _load_hf(loader: Any, model_name: str) -> Any:
-    """Load from the local HF cache, else download; never sends a token.
-
-    The repo is public: an expired token would only turn a cache hit into a
-    401 (see the chunker's prose tokenizer).
-    """
-    try:
-        return loader.from_pretrained(model_name, token=False, local_files_only=True)
-    except Exception:
-        logger.info(f"{model_name} not in the local HF cache; downloading it.")
-    return loader.from_pretrained(model_name, token=False)
-
-
-def _import_embedding_fn():
-    try:
-        import torch  # noqa: F401
-        import transformers  # noqa: F401
-
-        return _E5Embedder
-    except ImportError as e:
-        raise ImportError("torch and transformers required for embeddings") from e
-
-
 @lru_cache
 def _chromadb_available() -> bool:
     try:
@@ -146,14 +107,51 @@ def _chromadb_available() -> bool:
         return False
 
 
-# Embedding model: multilingual, 1024-dim. Changing it changes the vector
-# size, so every ChromaDB collection must be dropped and re-ingested.
-EMBEDDING_MODEL = "intfloat/multilingual-e5-large"
-# E5 is trained with these prefixes; omitting them degrades retrieval.
-_QUERY_PREFIX = "query: "
-_PASSAGE_PREFIX = "passage: "
-_EMBED_MAX_TOKENS = 512
-_EMBED_BATCH_SIZE = 16
+# Collection metadata keys recording the model a collection was embedded
+# with. A collection created before they existed has neither: it was
+# embedded with LEGACY_EMBEDDING_MODEL.
+MODEL_KEY: Final = "syft_embedding_model"
+DIMENSION_KEY: Final = "syft_embedding_dimension"
+
+
+class EmbeddingModelMismatch(ValueError):
+    """The collection was embedded with a different model than the dataset's."""
+
+
+def check_collection_model(collection: Any, spec: EmbeddingModelSpec) -> None:
+    """Refuse a collection embedded with another model than ``spec``.
+
+    Reads the model the collection recorded at creation, else the legacy
+    model; also compares the vector size Chroma recorded on the first write,
+    so a legacy collection built with something else is caught too.
+
+    Raises:
+        EmbeddingModelMismatch: with both models named.
+    """
+    metadata = getattr(collection, "metadata", None) or {}
+    name = getattr(collection, "name", "")
+    stored = metadata.get(MODEL_KEY) or LEGACY_EMBEDDING_MODEL
+    if stored != spec.name:
+        raise EmbeddingModelMismatch(
+            f"Collection {name} was embedded with {stored}; "
+            f"the dataset uses {spec.name}. Re-ingest the dataset."
+        )
+    dimension = _stored_dimension(collection)
+    if dimension is not None and dimension != spec.dimension:
+        raise EmbeddingModelMismatch(
+            f"Collection {name} holds {dimension}-dim vectors; "
+            f"{spec.name} makes {spec.dimension}-dim ones. Re-ingest the dataset."
+        )
+
+
+def _stored_dimension(collection: Any) -> int | None:
+    """The vector size Chroma recorded on the first write; None before it."""
+    try:
+        dimension = collection.get_model().dimension
+    except Exception:
+        return None
+    return dimension if isinstance(dimension, int) else None
+
 
 # ChromaDB rejects a single add() larger than its max batch size (~5461).
 # A large file (e.g. a CSV chunked per row) easily exceeds it, so writes are
@@ -234,6 +232,13 @@ class ChromaDBMetadataFields(MetadataFields):
         MetadataField(name="picture_ids", hidden=True, type=MetadataType.STRING_LIST),
         MetadataField(name="prev_context", hidden=True, type=MetadataType.STRING),
         MetadataField(name="next_context", hidden=True, type=MetadataType.STRING),
+        MetadataField(name=CONTENT_SHA256_KEY, hidden=True, type=MetadataType.STRING),
+        MetadataField(name=CONTENT_SCHEME_KEY, hidden=True, type=MetadataType.STRING),
+        # Hybrid search only: where the chunk ranked in each branch.
+        *(
+            MetadataField(name=name, type=MetadataType.NUMBER, filterable=False)
+            for name in hybrid.RESULT_KEYS
+        ),
     )
 
     def derived(self, source: MetadataFields) -> tuple[MetadataField, ...]:
@@ -262,22 +267,28 @@ class ChromaDBLocalVectorStore:
     FILTER_OPERATORS = WIRE_OPERATORS
     CONFIG_MODEL = ChromaDBLocalVectorStoreConfiguration
 
-    # One embedding model per process: the model is costly to load and
-    # store instances are short-lived.
-    _embedding_fn: Any = None
-    _embedding_fn_lock = threading.Lock()
+    # Replaced per instance from the configuration; a store without one is
+    # a dataset from before the setting.
+    model: EmbeddingModelSpec = get_embedding_model(LEGACY_EMBEDDING_MODEL)
 
     def __init__(self, config: dict[str, Any]) -> None:
         """Initialize ChromaDB local vector store.
 
         Args:
             config: Vector store configuration (``collection_name``,
-                ``http_port``).
+                ``http_port`` and the index settings).
         """
         self.raw_config = config
         self.config = ChromaDBLocalVectorStoreConfiguration.model_validate(config)
+        self.model = self.config.model_spec
 
-        self._document_chunker = DocumentChunker()
+        self._document_chunker = DocumentChunker(
+            ChunkingSpec(
+                model=self.config.chunk_tokenizer,
+                chunk_tokens=self.config.chunk_tokens,
+                overlap_tokens=self.config.chunk_overlap,
+            )
+        )
 
     @classmethod
     def name(cls) -> str:
@@ -319,9 +330,16 @@ class ChromaDBLocalVectorStore:
             ValueError: If configuration is invalid.
         """
         try:
-            ChromaDBLocalVectorStoreConfiguration.model_validate(configuration)
+            config = ChromaDBLocalVectorStoreConfiguration.model_validate(configuration)
         except ValidationError as e:
             raise ValueError(f"Invalid configuration: {e}") from e
+        # Checked here, not in the model: the stored configuration keeps the
+        # applied model while a pending one waits for its re-ingest.
+        if config.hybrid_mode == "sparse" and not config.model_spec.sparse:
+            raise ValueError(
+                "hybridMode 'sparse' needs a model with lexical weights "
+                f"(BAAI/bge-m3); the dataset uses {config.model_spec.name}"
+            )
 
     @classmethod
     def enabled(cls) -> bool:
@@ -366,19 +384,51 @@ class ChromaDBLocalVectorStore:
         )
 
     def _generate_embeddings(self, texts: list[str]) -> list:
-        """Generate embeddings for texts (runs in thread pool).
+        """Embed already-prefixed texts with the dataset's model.
 
-        Thread-safe lazy initialization keeps model loading off the
-        event loop.
+        Runs in the thread pool, which keeps model loading off the event loop.
         """
-        embedder_cls = _import_embedding_fn()
+        return get_embedder(self.model)(texts)
 
-        cls = type(self)
-        if cls._embedding_fn is None:
-            with cls._embedding_fn_lock:
-                if cls._embedding_fn is None:
-                    cls._embedding_fn = embedder_cls()
-        return cls._embedding_fn(texts)
+    def _encode_passages(
+        self, texts: list[str]
+    ) -> tuple[list, list[SparseWeights] | None]:
+        """Vectors, plus lexical weights from the same pass when the model
+        has them."""
+        if self.model.sparse:
+            return get_embedder(self.model).encode(texts, sparse=True)
+        return self._generate_embeddings(texts), None
+
+    def _encode_query(
+        self, query: str, sparse: bool
+    ) -> tuple[list, SparseWeights | None]:
+        text = self.model.query_prefix + query
+        if sparse:
+            vectors, weights = get_embedder(self.model).encode([text], sparse=True)
+            return vectors, (weights or [{}])[0]
+        return self._generate_embeddings([text]), None
+
+    @property
+    def lexical_index(self) -> LexicalIndex:
+        return LexicalIndex(self.collection_name)
+
+    async def _open_collection(self, client: Any) -> Any:
+        """The dataset's collection, refused if embedded with another model.
+
+        Created on first ingest with the dataset's model and HNSW settings;
+        an existing collection keeps what it was created with (Chroma ignores
+        both arguments then).
+        """
+        collection = await client.get_or_create_collection(
+            name=self.collection_name,
+            configuration={"hnsw": self.config.hnsw_configuration()},
+            metadata={
+                MODEL_KEY: self.model.name,
+                DIMENSION_KEY: self.model.dimension,
+            },
+        )
+        check_collection_model(collection, self.model)
+        return collection
 
     async def ingest(self, ctx: IngestContext, request: IngestRequest) -> None:
         """Ingest files into the collection as embedded chunks.
@@ -392,12 +442,7 @@ class ChromaDBLocalVectorStore:
             raise ImportError("ChromaDB is required for ingestion")
 
         client = await self.get_client()
-        collection = await client.get_or_create_collection(
-            name=self.collection_name,
-            # Distance metric lives in the collection configuration; existing
-            # collections created with `hnsw:space` metadata keep cosine as is.
-            configuration={"hnsw": {"space": "cosine"}},
-        )
+        collection = await self._open_collection(client)
 
         for file in request.files:
             chunks = await asyncio.to_thread(
@@ -432,18 +477,23 @@ class ChromaDBLocalVectorStore:
         chunk_ids = [f"{doc_id}_{i}" for i in range(num_chunks)]
 
         # Embed all chunks in one call.
-        embeddings = await asyncio.to_thread(
-            self._generate_embeddings,
-            [_PASSAGE_PREFIX + chunk["embedding_text"] for chunk in chunks],
+        embeddings, sparse = await asyncio.to_thread(
+            self._encode_passages,
+            [self.model.passage_prefix + chunk["embedding_text"] for chunk in chunks],
         )
 
         # Source metadata first: the structural keys below must win a clash.
         # List keys go through _chroma_scalars too: arrays, empty ones dropped.
         extra = _chroma_scalars(source_metadata or {})
+        content_sha256 = document_fingerprint(
+            [chunk["text"] for chunk in chunks], lifted=header_lifted(extra)
+        )
         metadatas = [
             {
                 **extra,
                 "doc_id": doc_id,
+                CONTENT_SHA256_KEY: content_sha256,
+                CONTENT_SCHEME_KEY: FINGERPRINT_SCHEME,
                 "chunk_index": i,
                 "prev_chunk_id": chunk_ids[i - 1] if i > 0 else "",
                 "next_chunk_id": chunk_ids[i + 1] if i < num_chunks - 1 else "",
@@ -461,20 +511,41 @@ class ChromaDBLocalVectorStore:
             for i, chunk in enumerate(chunks)
         ]
 
-        # Drop any previous version first: doc_id is derived from the item's
-        # external_id, so without this an edited item would be indexed twice.
-        await collection.delete(where={"doc_id": doc_id})
-
-        # Write in batches under ChromaDB's max add() size (see _ADD_BATCH_SIZE).
         documents = [chunk["text"] for chunk in chunks]
-        for start in range(0, num_chunks, _ADD_BATCH_SIZE):
-            end = start + _ADD_BATCH_SIZE
-            await collection.add(
-                ids=chunk_ids[start:end],
-                documents=documents[start:end],
-                embeddings=embeddings[start:end],
-                metadatas=metadatas[start:end],
-            )
+        index = self.lexical_index
+        async with lexical_sync.collection_lock(self.collection_name):
+            lexical = await lexical_sync.prepare(index, collection)
+
+            # Drop any previous version first: doc_id is derived from the item's
+            # external_id, so without this an edited item would be indexed twice.
+            await collection.delete(where={"doc_id": doc_id})
+
+            # Write in batches under ChromaDB's max add() size (see _ADD_BATCH_SIZE).
+            for start in range(0, num_chunks, _ADD_BATCH_SIZE):
+                end = start + _ADD_BATCH_SIZE
+                await collection.add(
+                    ids=chunk_ids[start:end],
+                    documents=documents[start:end],
+                    embeddings=embeddings[start:end],
+                    metadatas=metadatas[start:end],
+                )
+
+            if lexical:
+                await lexical_sync.write_documents(
+                    index,
+                    [doc_id],
+                    [
+                        ChunkRow(
+                            chunk_id=chunk_id,
+                            doc_id=doc_id,
+                            text=text,
+                            sparse=sparse[i] if sparse is not None else None,
+                        )
+                        for i, (chunk_id, text) in enumerate(
+                            zip(chunk_ids, documents, strict=True)
+                        )
+                    ],
+                )
 
     def _process_query_results(
         self,
@@ -565,6 +636,27 @@ class ChromaDBLocalVectorStore:
                 doc.metadata.get("next_chunk_id", ""), ""
             )
 
+    async def _apply_search_settings(self, collection: Any) -> None:
+        """Bring the collection's ef_search to the dataset's before querying.
+
+        Chroma keeps ef_search in the collection, so an edit takes effect on
+        the next search without a re-ingest. A collection whose configuration
+        cannot be read is left alone; a failed update is logged, not raised:
+        the search still runs, with the value the collection has.
+        """
+        hnsw = (getattr(collection, "configuration_json", None) or {}).get("hnsw")
+        if not isinstance(hnsw, dict) or hnsw.get("ef_search") == self.config.ef_search:
+            return
+        try:
+            await collection.modify(
+                configuration={"hnsw": {"ef_search": self.config.ef_search}}
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not set ef_search={self.config.ef_search} on collection "
+                f"{self.collection_name}: {type(e).__name__}: {e}"
+            )
+
     async def search(
         self, ctx: SearchContext, query: str, params: SearchParameters | None = None
     ) -> SearchResult:
@@ -590,9 +682,27 @@ class ChromaDBLocalVectorStore:
                     metadata={"count": 0, "error": "Collection not found"},
                 )
 
-            query_embedding = await asyncio.to_thread(
-                self._generate_embeddings, [_QUERY_PREFIX + query]
+            try:
+                check_collection_model(collection, self.model)
+            except EmbeddingModelMismatch as e:
+                logger.error(
+                    f"ChromaDB search refused on collection {self.collection_name} "
+                    f"(dataset {ctx.dataset_id}): {e}"
+                )
+                return SearchResult(
+                    documents=[], metadata={"count": 0, "error": str(e)}
+                )
+
+            await self._apply_search_settings(collection)
+
+            mode = self.config.hybrid_mode
+            query_embedding, query_sparse = await asyncio.to_thread(
+                self._encode_query, query, mode == "sparse" and self.model.sparse
             )
+            if mode != "off":
+                return await hybrid.search(
+                    self, collection, ctx, query, params, query_embedding, query_sparse
+                )
 
             results = await collection.query(
                 query_embeddings=query_embedding,
@@ -613,8 +723,7 @@ class ChromaDBLocalVectorStore:
             return SearchResult(documents=documents, metadata={"count": len(documents)})
 
         except Exception as e:
-            # E.g. a dimension mismatch after an embedding-model change; the
-            # query handler returns the error as ``search_error``.
+            # The query handler returns the error as ``search_error``.
             logger.opt(exception=e).error(
                 f"ChromaDB search failed on collection {self.collection_name} "
                 f"(dataset {ctx.dataset_id}): {type(e).__name__}: {e}"
@@ -706,3 +815,4 @@ class ChromaDBLocalVectorStore:
             self._document_chunker.purge_page_images,
             self.collection_name,
         )
+        await lexical_sync.drop(self.collection_name)

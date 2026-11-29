@@ -1,25 +1,28 @@
-"""Found is not shown: arm C puts only the first ``context_docs`` chunks found
-into the prompt.
+"""Arm C's stored ranks, read into the same metrics as a retrieval comparison.
 
 Arm C records per answer ``retrieval_hit`` and ``retrieval_rank``
 (``runs/endpoint.py``, ``check_retrieval``): the first position, among the
 ``retrieval_top_k`` chunks asked for, of a chunk from the question's source
-article. ``retrieval_hit`` is NULL when no retrieval took place (the oracle
-source, an endpoint call that failed): the question was not checked, which is
-not a miss.
+article. That is the article view's first rank, so the metrics module computes
+arm C's Recall@k, MRR and nDCG@k with no calculation of its own. There is no
+answer view: arm C does not match passages.
 
+``retrieval_hit`` is NULL when no retrieval took place (the oracle source, an
+endpoint call that failed): the question was not checked, which is not a miss.
+
+Found is not shown: only the first ``context_docs`` chunks go into the prompt.
 ``Result.extra["retrieval_shown"]`` records whether the source chunk was among
-the chunks in the prompt; ``shown_of`` reads it, or derives it for an answer
-stored without it.
+them; ``shown_of`` reads it, or derives it for an answer stored without it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from syft_benchmark.config import ContextSource
+from syft_benchmark.retrieval.metrics import QuestionRanks, Status
 
 SHOWN_KEY = "retrieval_shown"
 
@@ -90,3 +93,72 @@ def shown_of(
     if isinstance(limit, int) and not isinstance(limit, bool) and rank is not None:
         return Shown(rank <= limit)
     return Shown(True, assumed=True)
+
+
+@dataclass(frozen=True)
+class ArmCRecord:
+    """One question's retrieval as arm C stored it.
+
+    Attributes:
+        question_id: The item's id; one record per question, so a caller
+            reading several models' results picks one row per item
+        kind: The question kind (the generator)
+        retrieval_hit: ``Result.retrieval_hit``
+        retrieval_rank: ``Result.retrieval_rank``
+        control: Whether the item is a control question
+        search_failed: The endpoint call failed (a NULL hit is then a search
+            error, not "not checked")
+    """
+
+    question_id: str
+    kind: str
+    retrieval_hit: bool | None
+    retrieval_rank: int | None
+    control: bool = False
+    search_failed: bool = False
+
+
+def ranks_from_arm_c(records: Iterable[ArmCRecord], depth: int) -> list[QuestionRanks]:
+    """Arm C's records as ranks for ``summarize``.
+
+    Args:
+        records: One per question
+        depth: The run's ``retrieval_top_k``; pass ``context_docs`` as the
+            ``cutoff`` of ``summarize`` for "shown to the model"
+
+    Raises:
+        ValueError: a record contradicts itself (a hit without a rank, a rank
+            without a hit) or ranks beyond ``depth``
+    """
+    if depth < 1:
+        raise ValueError(f"depth must be positive, got {depth}")
+    out: list[QuestionRanks] = []
+    for rec in records:
+        if rec.retrieval_hit is None:
+            status = Status.SEARCH_ERROR if rec.search_failed else Status.NOT_CHECKED
+            ranks: tuple[int, ...] = ()
+        else:
+            rank = rec.retrieval_rank
+            if rec.retrieval_hit != (rank is not None):
+                raise ValueError(
+                    f"{rec.question_id}: retrieval_hit={rec.retrieval_hit} "
+                    f"with retrieval_rank={rank}"
+                )
+            if rank is not None and not 1 <= rank <= depth:
+                raise ValueError(
+                    f"{rec.question_id}: rank {rank} outside depth {depth}"
+                )
+            status = Status.MEASURED
+            ranks = (rank,) if rank is not None else ()
+        out.append(
+            QuestionRanks(
+                question_id=rec.question_id,
+                kind=rec.kind,
+                status=status,
+                depth=depth,
+                article_ranks=ranks,
+                answer_ranks=None,
+                control=rec.control,
+            )
+        )
+    return out

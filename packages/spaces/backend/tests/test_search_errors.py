@@ -53,7 +53,7 @@ def _failing_store(monkeypatch) -> ChromaDBLocalVectorStore:
             return _Collection()
 
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
-    store.config = SimpleNamespace(collection_name="docs")
+    store.config = SimpleNamespace(collection_name="docs", hybrid_mode="off")
     store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
 
     async def _client():

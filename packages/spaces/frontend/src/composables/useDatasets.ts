@@ -98,6 +98,8 @@ export function useDatasets() {
       isCustom: dataset.dtype !== 'local_file', // Consider non-local_file as custom
       configuration: dataset.configuration, // Pass through full configuration
       connected_endpoints: dataset.connected_endpoints || [], // Include endpoints for later use
+      indexState: dataset.index_state,
+      reingest: dataset.reingest ?? null,
     }
   }
 
