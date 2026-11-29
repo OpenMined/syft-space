@@ -78,7 +78,7 @@ def test_every_judge_prompt_carries_the_date_read_at_call_time(
     calls_kf = _reply(
         monkeypatch,
         '{"covered": [true], "reasoning": "x"}',
-        '{"grounded": true, "reasoning": "x"}',
+        '{"contradicts": false, "reasoning": "x"}',
     )
     grade_key_facts(
         "A", ["a"], article="A", settings=Settings(), judge=judge_provider(Settings())

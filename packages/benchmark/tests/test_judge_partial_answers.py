@@ -146,23 +146,23 @@ def _replies(monkeypatch: pytest.MonkeyPatch, *raws: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("covered", "grounded", "verdict"),
+    ("covered", "contradicts", "verdict"),
     [
-        ("[true, true, true, true]", "true", Verdict.CORRECT),
-        ("[true, false, false, false]", "true", Verdict.INCOMPLETE),
-        ("[true, true, true, true]", "false", Verdict.HALLUCINATE),
-        ("[true, false, false, false]", "false", Verdict.HALLUCINATE),
-        # A dropped field hides no invention.
+        ("[true, true, true, true]", "false", Verdict.CORRECT),
+        ("[true, false, false, false]", "false", Verdict.INCOMPLETE),
+        ("[true, true, true, true]", "true", Verdict.HALLUCINATE),
+        ("[true, false, false, false]", "true", Verdict.HALLUCINATE),
+        # A dropped field hides no contradiction.
         ("[true, true, true, true]", "null", Verdict.HALLUCINATE),
     ],
 )
 def test_key_facts_check_the_article(
-    monkeypatch: pytest.MonkeyPatch, covered: str, grounded: str, verdict: Verdict
+    monkeypatch: pytest.MonkeyPatch, covered: str, contradicts: str, verdict: Verdict
 ) -> None:
     systems = _replies(
         monkeypatch,
         f'{{"covered": {covered}, "reasoning": "x"}}',
-        f'{{"grounded": {grounded}, "reasoning": "adds a founding year"}}',
+        f'{{"contradicts": {contradicts}, "reasoning": "another co-head"}}',
     )
     graded = judge_module.grade_key_facts(
         "Goldman Sachs named a new technology banking co-head.",
@@ -174,10 +174,10 @@ def test_key_facts_check_the_article(
     assert graded.verdict is verdict
     assert systems == [
         judge_module.dated(judge_module._KEY_FACTS_SYSTEM),
-        judge_module.dated(judge_module._GROUNDED_SYSTEM),
+        judge_module.dated(judge_module._CONTRADICTS_SYSTEM),
     ]
     # Both calls are in the audit trail and the cost.
-    assert judge_module._GROUNDED_SYSTEM in graded.judge_system
+    assert judge_module._CONTRADICTS_SYSTEM in graded.judge_system
     assert "Jane Doe" in graded.judge_user
     assert graded.cost_usd == pytest.approx(0.02)
 
@@ -211,7 +211,7 @@ def test_grade_item_hands_key_facts_the_article(
     systems = _replies(
         monkeypatch,
         '{"covered": [true], "reasoning": "x"}',
-        '{"grounded": false, "reasoning": "invented"}',
+        '{"contradicts": true, "reasoning": "another date"}',
     )
     item = judge_module.Gradable(
         question="Explain this simply.\n\nTopic: a banker",

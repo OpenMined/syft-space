@@ -77,7 +77,7 @@
     </section>
 
     <section class="space-y-2.5" aria-labelledby="kinds-title">
-      <h2 id="kinds-title" class="text-base font-semibold">Where your data helped most</h2>
+      <h2 id="kinds-title" class="text-base font-semibold">By kind of question</h2>
       <p class="text-sm text-muted-foreground">Right answers by kind of question.</p>
       <div class="overflow-x-auto rounded-lg border border-border bg-card">
         <table class="w-full min-w-[680px] text-sm">
@@ -101,7 +101,9 @@
             >
               <td class="px-4 py-3">
                 <Hint v-if="isTrick(k.generator)" :text="TRICK_TIP">
-                  <span class="cursor-help" data-testid="kind-trick">{{ kindLabel(k.generator) }}</span>
+                  <span class="cursor-help" data-testid="kind-trick">{{
+                    kindLabel(k.generator)
+                  }}</span>
                 </Hint>
                 <template v-else>{{ kindLabel(k.generator) }}</template>
                 <Hint v-if="guessText(k.generator)" :text="GUESS_TIP">
@@ -116,20 +118,47 @@
                 {{ count(k.asked) }}
               </td>
               <td class="px-2 py-3 text-right text-muted-foreground tabular-nums">
-                {{ pct(k.rate_alone) }}
+                <Hint
+                  v-if="k.graded_alone !== k.asked"
+                  :text="countedText(k.right_alone, k.graded_alone)"
+                >
+                  <span class="cursor-help" data-testid="kind-alone-counted">{{
+                    pct(k.rate_alone)
+                  }}</span>
+                </Hint>
+                <template v-else>{{ pct(k.rate_alone) }}</template>
               </td>
-              <td class="px-2 py-3 text-right tabular-nums">{{ pct(k.rate_with) }}</td>
+              <td class="px-2 py-3 text-right tabular-nums">
+                <Hint
+                  v-if="k.graded_with !== k.asked"
+                  :text="countedText(k.right_with, k.graded_with)"
+                >
+                  <span class="cursor-help" data-testid="kind-with-counted">{{
+                    pct(k.rate_with)
+                  }}</span>
+                </Hint>
+                <template v-else>{{ pct(k.rate_with) }}</template>
+              </td>
               <td class="px-4 py-3">
                 <div class="flex items-center gap-2.5">
                   <span class="block h-2 flex-1 overflow-hidden rounded bg-muted">
                     <span
                       v-if="k.lift !== null"
-                      class="block h-full rounded bg-primary"
+                      class="block h-full rounded"
+                      :class="k.lift < 0 ? 'bg-warning' : 'bg-primary'"
                       data-testid="kind-bar"
-                      :style="{ width: `${Math.min(Math.max(k.lift, 0), 100)}%` }"
+                      :style="{ width: `${Math.min(Math.abs(k.lift), 100)}%` }"
                     />
                   </span>
-                  <b class="w-10 shrink-0 text-right font-semibold text-primary tabular-nums">
+                  <b
+                    class="w-10 shrink-0 text-right font-semibold tabular-nums"
+                    :class="
+                      k.lift !== null && k.lift < 0
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-primary'
+                    "
+                    data-testid="kind-lift"
+                  >
                     {{ points(k.lift) }}
                   </b>
                 </div>
@@ -260,7 +289,12 @@ const hallucinationText = computed(() => {
 })
 
 const TRICK_TIP =
-  'Right means “I don’t know”: the detail is not in your reporting. Answers that found it on the web are left out.'
+  'Right means “I don’t know”: the detail is not in your reporting. Answers that found it on the web are left out. Not in the totals above.'
+
+/** Where some answers are left out (found on the web, or not measured). */
+function countedText(right: number, graded: number): string {
+  return `${right} right of ${graded} counted; the others are left out`
+}
 
 const kinds = computed(() =>
   [...(report.value?.kinds ?? [])].sort((a, b) => compareKinds(a.generator, b.generator)),

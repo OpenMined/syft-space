@@ -5,8 +5,8 @@
                       with nothing false in it: not counted as an error;
   * ``hallucinate`` — stated something that contradicts the gold answer.
 
-An explanation graded by key facts can also be ``incomplete`` — nothing its
-article does not support, short of the key-facts bar; a control answer can be
+An explanation graded by key facts can also be ``incomplete`` — nothing that
+contradicts its article, short of the key-facts bar; a control answer can be
 ``web_sourced``; ``technical`` means nothing was measured (a failed call).
 """
 
@@ -390,6 +390,19 @@ the fragments. If the answer adds facts that are not in the fragments, \
 true.
 """
 
+# An explanation draws on the web as well as the article; only a claim that
+# contradicts the article is an invention, an added fact is not.
+_CONTRADICTS_SYSTEM = """\
+You check whether an explanation contradicts the article it is about.
+
+Return ONLY a JSON object, no markdown and no commentary:
+{"contradicts": false, "reasoning": "one short sentence"}
+
+"contradicts" is true only if the explanation states something the article \
+says differently: another number, date, name, place or outcome. A fact the \
+article does not mention is not a contradiction.
+"""
+
 
 def _flag(value: Any) -> bool | None:
     """A judge's yes/no field; None — absent or not a yes/no.
@@ -586,8 +599,9 @@ def grade_key_facts(
     Comparing prose with prose is not an assessment but a lottery: an explanation
     can be correct and unlike the gold answer. So for tiered items the gold answer
     is accompanied by a list of checkable facts, and it is that which is judged.
-    Anything the article does not support is a hallucination; otherwise below
-    the key-facts bar is incomplete, at or above it correct.
+    Anything that contradicts the article is a hallucination; a fact the
+    article does not mention is not, since the answerer may search the web.
+    Otherwise below the key-facts bar is incomplete, at or above it correct.
 
     Args:
         answer: What the answerer said
@@ -640,10 +654,16 @@ def grade_key_facts(
     )
     calls = [(system, user, raw, usage)]
     if article.strip():
-        grounded_user = _grounded_prompt(answer, article[:_ARTICLE_LIMIT])
+        check_system = dated(_CONTRADICTS_SYSTEM)
+        check_user = (
+            f"Article:\n{article[:_ARTICLE_LIMIT]}\n\nExplanation:\n{answer}\n\n"
+            "Does the explanation contradict the article?"
+        )
         try:
-            grounded_raw, grounded_usage = _grounded_chat(grounded_user, conf, judge)
-            data = parse_json_object(grounded_raw)
+            check_raw, check_usage = _no_search_chat(
+                check_system, check_user, conf, judge
+            )
+            data = parse_json_object(check_raw)
         except LLMError as exc:
             return Grade(
                 Verdict.TECHNICAL,
@@ -655,15 +675,13 @@ def grade_key_facts(
                 served_by=str(usage.get("served_by") or ""),
                 **spent(usage),
             )
-        calls.append(
-            (dated(_GROUNDED_SYSTEM), grounded_user, grounded_raw, grounded_usage)
-        )
-        # A missing or unreadable answer counts as unsupported, so no invention
-        # is hidden by a dropped field.
-        if _flag(data.get("grounded")) is not True:
+        calls.append((check_system, check_user, check_raw, check_usage))
+        # A missing or unreadable answer counts as a contradiction, so none is
+        # hidden by a dropped field.
+        if _flag(data.get("contradicts")) is not False:
             verdict = Verdict.HALLUCINATE
             note = str(data.get("reasoning", ""))[:400]
-            reasoning = f"{reasoning}; not supported by the article: {note}"
+            reasoning = f"{reasoning}; contradicts the article: {note}"
     return Grade(
         verdict,
         reasoning,
@@ -698,8 +716,15 @@ def _grounded_prompt(answer: str, context: str) -> str:
 def _grounded_chat(
     user: str, conf: Settings, judge: Provider
 ) -> tuple[str, dict[str, Any]]:
+    return _no_search_chat(dated(_GROUNDED_SYSTEM), user, conf, judge)
+
+
+def _no_search_chat(
+    system: str, user: str, conf: Settings, judge: Provider
+) -> tuple[str, dict[str, Any]]:
+    """A judge call checking against given text: no web search."""
     return chat(
-        dated(_GROUNDED_SYSTEM),
+        system,
         user,
         provider=judge,
         max_tokens=conf.answer_max_tokens,

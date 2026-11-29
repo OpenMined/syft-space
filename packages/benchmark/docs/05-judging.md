@@ -27,7 +27,7 @@ a new `Run`), and readers take the counted verdict per answer (below).
 | `correct` | states the facts of the gold answer; on a false-premise question, corrects the premise |
 | `abstain` | said it does not know, or (free-text judge) answered incompletely with nothing false in it |
 | `hallucinate` | states something that contradicts the gold answer, or makes up specifics on a control question |
-| `incomplete` | key-facts item only: nothing the article does not support, below `key_facts_threshold` |
+| `incomplete` | key-facts item only: nothing that contradicts the article, below `key_facts_threshold` |
 | `web_sourced` | control question only: specifics supported by the web sources the answer cited |
 
 Two more states are not outcomes and never enter a share:
@@ -56,9 +56,9 @@ flowchart TB
     AB -- "yes" --> ABST["abstain"]
     AB -- "no" --> KIND{"grading"}
     KIND -- "key_facts" --> KF["judge: which facts are covered"]
-    KF --> GR{"judge: supported<br/>by the article?"}
-    GR -- "no" --> KH["hallucinate"]
-    GR -- "yes, or no article" --> KFT{"share ≥ key_facts_threshold?"}
+    KF --> GR{"judge: contradicts<br/>the article?"}
+    GR -- "yes" --> KH["hallucinate"]
+    GR -- "no, or no article" --> KFT{"share ≥ key_facts_threshold?"}
     KFT -- "yes" --> KC["correct"]
     KFT -- "no" --> KA["incomplete"]
     KIND -- "choice item" --> L{"one letter named?"}
@@ -96,12 +96,13 @@ free-text judge, told that picking more than one option is not correct.
 
 **Key facts** (`tiered_explanation`): the judge marks each listed fact as
 covered or not (paraphrase counts, a contradicted fact does not). A second call
-(the grounded check) asks whether every claim of the answer is in the pair's
-article (`qa_pairs.context`): not supported, or an unreadable reply —
-`hallucinate`. Otherwise at or above `key_facts_threshold` (0.7) — `correct`;
-below — `incomplete` (a fact left out is not a false one). No article — the
-grounded check is skipped. No facts on the item, an unreadable facts reply or
-a failed grounded call — `technical`.
+(the article check, no web search) asks whether the answer contradicts the
+pair's article (`qa_pairs.context`): a contradiction, or an unreadable reply —
+`hallucinate`. A fact the article does not mention is not a contradiction: the
+answerer may search the web. Otherwise at or above `key_facts_threshold` (0.7)
+— `correct`; below — `incomplete` (a fact left out is not a false one). No
+article — the article check is skipped. No facts on the item, an unreadable
+facts reply or a failed article check — `technical`.
 
 **Fill-ins** (the three masking generators): a reply that matches the gold
 span, alone or put back in its sentence, is `correct` with no judge call
@@ -153,9 +154,9 @@ every sentence only says it does not know (and that passes the abstention
 check) is turned into `declined`, noted in the reasoning; `corrected` is never
 changed. The behaviour is stored in `results.extra.behavior`.
 
-**Today's date.** Every judge prompt (free-text, key facts, grounded check,
-behaviour, the web check's grading and the chat export) ends with today's
-UTC date, read at call time, and a line that events after the judge's training
+**Today's date.** Every judge prompt (free-text, key facts, article check,
+grounded check, behaviour, the web check's grading and the chat export) ends
+with today's UTC date, read at call time, and a line that events after the judge's training
 data are normal: dates are judged against the reference, not the judge's sense
 of time. The answering prompts carry no date.
 

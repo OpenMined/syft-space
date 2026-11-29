@@ -139,6 +139,33 @@ describe('ModelPage', () => {
     expect(await hintText(wrapper.get('[data-testid="kind-trick"]'))).toMatch(/I don’t know/)
   })
 
+  it('marks a drop and names the counted answers where some are left out', async () => {
+    const [names] = modelReport(OPUS).kinds
+    const trick = {
+      ...names!,
+      generator: 'unanswerable_property',
+      asked: 9,
+      graded_alone: 9,
+      graded_with: 8,
+      right_alone: 9,
+      right_with: 7,
+      rate_alone: 1,
+      rate_with: 0.875,
+      lift: -12,
+    }
+    const report = runReport({ models: [modelReport(OPUS, { kinds: [trick] })] })
+    const wrapper = mountPage(report, OPUS)
+    const row = wrapper.get('[data-testid="kind-row"]')
+    expect(row.get('[data-testid="kind-lift"]').text()).toBe('−12')
+    expect(row.get('[data-testid="kind-lift"]').classes()).toContain('text-amber-700')
+    expect(row.get('[data-testid="kind-bar"]').classes()).toContain('bg-warning')
+    expect(row.get('[data-testid="kind-bar"]').attributes('style')).toContain('width: 12%')
+    expect(row.find('[data-testid="kind-alone-counted"]').exists()).toBe(false)
+    expect(await hintText(row.get('[data-testid="kind-with-counted"]'))).toBe(
+      '7 right of 8 counted; the others are left out',
+    )
+  })
+
   it('links to the questions and the checks of this model', () => {
     const wrapper = mountPage(runReport(), OPUS)
     const links = wrapper.findAllComponents(RouterLinkStub)
