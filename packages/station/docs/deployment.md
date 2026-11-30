@@ -17,6 +17,9 @@ locally-built `:dev` image, `*.localhost` hosts, no NetworkPolicy/TLS).
 - **NetworkPolicy** restricting the shared backends to space pods
   (requires a policy-enforcing CNI; k3d's flannel doesn't, so dev leaves
   it off).
+- **Telemetry Collector** — only with `telemetry.enabled`: one
+  OpenTelemetry Collector that forwards the station's and every space's
+  traces to a backend you choose ([telemetry.md](telemetry.md)).
 
 Per-space resources are *not* templated in the chart — the station renders
 them at runtime ([provisioning.md](provisioning.md)). The chart passes the
@@ -91,7 +94,10 @@ everything in lockstep:
 
 ```
 Actions → "Station Release" → Run workflow → patch / minor / major
+  notes     the pull requests merged since the previous station-<v>
+            that touch packages/station
   release   uv version --bump on station/backend/pyproject.toml,
+            add the entry to packages/station/CHANGELOG.md,
             commit to main, tag station-<v>   (a record, not a trigger)
   build     multi-arch image (amd64 + arm64), frontend compiled in-image
   manifest  stitch ghcr.io/openmined/syft-station:<v> and :latest
