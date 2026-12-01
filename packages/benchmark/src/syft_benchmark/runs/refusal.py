@@ -9,8 +9,9 @@ did not know: an unrecognised refusal costs a judge call, not a wrong verdict.
 
 Only a whole-answer refusal skips the judge: every sentence says the model
 does not know. A refusal phrase inside a longer answer ("... so I can't
-confirm the author") or glued to the answer that follows it ("I don't
-knowThe two obligations ...") goes to the judge.
+confirm the author"), glued to the answer that follows it ("I don't
+knowThe two obligations ...") or in quotes (someone else's words) goes to
+the judge.
 """
 
 from __future__ import annotations
@@ -101,6 +102,16 @@ NOT_KNOWING_RE = re.compile(
 
 
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+# Words in double quotes are someone else's: an answer quoting "Sorry, I can't
+# answer that question" is reporting what was said, not refusing.
+_QUOTED_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|„[^“”\n]*[“”]')
+
+
+def unquoted(text: str) -> str:
+    """The text with its double-quoted passages blanked out."""
+    return _QUOTED_RE.sub(" ", text)
+
+
 # Markdown and list marks around a sentence, which say nothing.
 _DECORATION = " \t*_#>-•"
 
@@ -121,10 +132,10 @@ def _glued(text: str) -> bool:
 def detect_abstain(answer: str) -> bool:
     """Whether the whole answer is a refusal: every sentence says the model
     does not know, nothing is glued to the refusal, and no answer signal."""
-    text = (answer or "").strip()
-    if not text:
+    if not (answer or "").strip():
         return True
-    if not ABSTAIN_RE.search(text) or ANSWER_SIGNALS_RE.search(text):
+    text = unquoted(answer).strip()
+    if not text or not ABSTAIN_RE.search(text) or ANSWER_SIGNALS_RE.search(text):
         return False
     if _glued(text):
         return False

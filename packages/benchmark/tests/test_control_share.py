@@ -174,12 +174,12 @@ def test_a_scoped_run_retires_the_control_questions_over_the_share(
         assert report.rotation.active == 42
     assert evaluation_gate(KEY, conf, doc_ids=SCOPE) == ""
 
-    # The funnel counts the main questions retired (trick ones are counted apart).
+    # The funnel counts every question retired, trick ones included.
     with session_scope() as session:
         job = session.get(Job, JOB)
         assert job is not None
         funnel = _funnel(session, job, set(), 0, 0)
-    assert funnel["removed"] == {StatusReason.CONTROL_SHARE.value: 18}
+    assert funnel["removed"] == {StatusReason.CONTROL_SHARE.value: 32}
 
 
 @pytest.mark.needs_db

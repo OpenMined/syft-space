@@ -7,8 +7,9 @@ The question set of a run is every ``qa_id`` with a result under the job,
 whatever the pair's status is now. Each answer (model x arm x block x question)
 is read through its counted verdict (``counted.pick``, the job's primary judge).
 Only ``closed_book`` ("alone") and ``model_with_context`` ("with") count.
-``pending`` and ``technical`` never enter a rate. Trick questions feed only the
-trick check.
+``pending`` and ``technical`` never enter a rate. Trick questions are in the
+totals like any other question: "I don't know" is their right answer, and a
+detail found on the web is left out (``scored``).
 
 A finished job's figures are cached in ``run_aggregates`` under
 ``AGGREGATE_VERSION``; an in-progress job is always computed afresh. A combined
@@ -81,7 +82,7 @@ from syft_benchmark.runs.regrade import REGRADE_KEY
 
 # Bump on any change to what the payload holds or how it is computed: cached
 # rows of another version are recomputed on the next read.
-AGGREGATE_VERSION = 20
+AGGREGATE_VERSION = 21
 
 TRICK_GENERATOR = "unanswerable_property"
 
@@ -110,6 +111,8 @@ PENDING = Verdict.PENDING.value
 WEB_SOURCED = Verdict.WEB_SOURCED.value
 INCOMPLETE = Verdict.INCOMPLETE.value
 REMOVED_STATUSES = (PairStatus.REJECTED.value, PairStatus.RETIRED.value)
+# A trick question answered from the web: in no rate.
+LEFT_OUT = "left_out"
 
 
 def group_of(alone: str | None, with_: str | None) -> str | None:
@@ -121,6 +124,22 @@ def group_of(alone: str | None, with_: str | None) -> str | None:
     if right_with:
         return "either" if right_alone else "fixed"
     return "worse" if right_alone else "still"
+
+
+def scored(trick: bool, verdict: str | None) -> str | None:
+    """The verdict as the totals count it.
+
+    On a trick question the right response is "I don't know": an abstention
+    counts as right, and a detail found on the web (the trap failing, not the
+    model) is left out of the graded answers.
+    """
+    if not trick:
+        return verdict
+    if verdict == ABSTAIN:
+        return CORRECT
+    if verdict == WEB_SOURCED:
+        return LEFT_OUT
+    return verdict
 
 
 def rate(part: int, whole: int) -> float | None:
@@ -376,9 +395,10 @@ def _funnel(
 ) -> dict[str, Any]:
     """What the job wrote, what of it never took part and why, what was asked.
 
-    ``asked_ids`` are the questions with a result under the job. ``unchecked``:
-    kept questions that were not asked because they had not passed the web
-    check (None for a job without a gate snapshot).
+    ``asked_ids`` are the questions with a result under the job, trick
+    questions included; ``trick`` says how many of the asked are trick
+    questions. ``unchecked``: kept questions that were not asked because they
+    had not passed the web check (None for a job without a gate snapshot).
     """
     gate = job_gate(job)
     rows = session.connection().execute(
@@ -388,7 +408,7 @@ def _funnel(
             QaPair.status_reason,
             QaPair.task_type,
             QaPair.meta,
-        ).where(QaPair.job_id == job.id, QaPair.generator != TRICK_GENERATOR)
+        ).where(QaPair.job_id == job.id)
     )
     written = 0
     unchecked = 0
@@ -485,7 +505,9 @@ def _tally(verdicts: Iterable[str | None]) -> dict[str, int]:
         "correct": counts[CORRECT],
         "abstain": counts[ABSTAIN],
         "hallucinate": counts[HALLUCINATE],
-        "web_sourced": counts[WEB_SOURCED],
+        # A trick question answered from the web is shown here too, outside
+        # the graded answers.
+        "web_sourced": counts[WEB_SOURCED] + counts[LEFT_OUT],
         # Graded, neither right nor hallucinated: in the rates like abstain.
         "incomplete": counts[INCOMPLETE],
         "pending": counts[PENDING],
@@ -535,6 +557,8 @@ def aggregate_core(
     trick_ids = {qa for qa, gen in generator_of.items() if gen == TRICK_GENERATOR}
     main_ids = [qa for qa, *_ in pairs if qa not in trick_ids]
     counted_main = set(main_ids)
+    # Every asked question is in the totals, trick questions last.
+    all_ids = [*main_ids, *(qa for qa, *_ in pairs if qa in trick_ids)]
 
     models = sorted(
         {r.model for r in rows if r.model and r.block == EvalBlock.DIRECT.value}
@@ -592,10 +616,13 @@ def aggregate_core(
 
     reports: list[dict[str, Any]] = []
     for model in models:
-        alone = {qa: direct.get((model, ALONE, qa)) for qa in counted_main}
-        with_ = {qa: direct.get((model, WITH, qa)) for qa in counted_main}
+        raw = {
+            (arm, qa): direct.get((model, arm, qa)) for arm in ARMS for qa in all_ids
+        }
+        alone = {qa: scored(qa in trick_ids, raw[(ALONE, qa)]) for qa in all_ids}
+        with_ = {qa: scored(qa in trick_ids, raw[(WITH, qa)]) for qa in all_ids}
         asked_ids = [
-            qa for qa in main_ids if alone[qa] is not None or with_[qa] is not None
+            qa for qa in all_ids if alone[qa] is not None or with_[qa] is not None
         ]
         tally = {
             ALONE: _tally(alone[qa] for qa in asked_ids),
@@ -621,21 +648,8 @@ def aggregate_core(
             kind["graded_with"] += with_[qa] in OUTCOMES
             kind["right_alone"] += alone[qa] == CORRECT
             kind["right_with"] += with_[qa] == CORRECT
-            kind["web_alone"] += alone[qa] == WEB_SOURCED
-            kind["web_with"] += with_[qa] == WEB_SOURCED
-        # Trick questions: the right response is "I don't know". A detail found
-        # on the web is the trap failing, not the model, and is left out.
-        for qa in trick_ids:
-            got = {arm: direct.get((model, arm, qa)) for arm in ARMS}
-            if not any(got.values()):
-                continue
-            kind = kinds[TRICK_GENERATOR]
-            kind["asked"] += 1
-            for arm, side in ((ALONE, "alone"), (WITH, "with")):
-                v = got[arm]
-                kind[f"graded_{side}"] += v in OUTCOMES and v != WEB_SOURCED
-                kind[f"right_{side}"] += v == ABSTAIN
-                kind[f"web_{side}"] += v == WEB_SOURCED
+            kind["web_alone"] += raw[(ALONE, qa)] == WEB_SOURCED
+            kind["web_with"] += raw[(WITH, qa)] == WEB_SOURCED
         kind_rows: list[dict[str, Any]] = []
         for generator, k in kinds.items():
             r_alone = rate(k["right_alone"], k["graded_alone"])
@@ -682,7 +696,7 @@ def aggregate_core(
     summary_models = [_figures_only(m) for m in reports]
     lifts = [m["lift"] for m in reports if m["lift"] is not None]
 
-    counted_pairs = [p for p in pairs if p[0] in counted_main]
+    counted_pairs = list(pairs)
     # Masking rows carry "llm:<model>".
     generator_model = Counter(
         m.removeprefix("llm:") for *_, m in counted_pairs if m
@@ -700,10 +714,9 @@ def aggregate_core(
     }
 
     titles = {qa: title for qa, _, title, _, _ in pairs}
-    # Trick questions are listed after the rest; they belong to no group.
-    listed = [*main_ids, *(qa for qa, *_ in pairs if qa in trick_ids)]
+    # Trick questions are listed after the rest.
     index = []
-    for n, qa in enumerate(listed, start=1):
+    for n, qa in enumerate(all_ids, start=1):
         verdicts = {}
         sources: dict[str, str] = {}
         for model in models:
@@ -711,7 +724,8 @@ def aggregate_core(
             w = direct.get((model, WITH, qa))
             if a is None and w is None:
                 continue
-            group = None if qa in trick_ids else group_of(a, w)
+            trick = qa in trick_ids
+            group = group_of(scored(trick, a), scored(trick, w))
             verdicts[model] = [a, w, group, (model, qa) in overridden]
             if origin is not None:
                 key = AnswerKey(model, ARM_MODE[ALONE], EvalBlock.DIRECT.value, qa)
@@ -758,7 +772,7 @@ def run_entry(
         "trigger": job.trigger,
         "window_days": window_days,
         **articles,
-        "questions": len(core.counted_main) if asked else None,
+        "questions": len(core.generator_of) if asked else None,
         "models": core.summary_models,
         "lift_lo": min(core.lifts) if core.lifts else None,
         "lift_hi": max(core.lifts) if core.lifts else None,
@@ -818,7 +832,7 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
             session,
             job,
             set(core.generator_of),
-            len(core.counted_main),
+            len(core.generator_of),
             len(core.trick_ids),
         ),
         "models": core.reports,

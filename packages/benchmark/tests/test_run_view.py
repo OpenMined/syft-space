@@ -310,39 +310,50 @@ def test_incomplete_is_graded_but_neither_right_nor_made_up(
     assert m1["groups"] == {"fixed": 1, "either": 0, "still": 1, "worse": 0}
 
 
-def test_trick_questions_feed_only_the_trick_check_and_are_listed_last(
+def test_trick_questions_are_in_the_totals_and_listed_last(
     client: TestClient, clean: Any
 ) -> None:
+    """On a trick question "I don't know" is right; the web is left out."""
     auth = console_auth(client, KEY)
     seed = Seed()
     seed.pair("q1")
     seed.pair("t1", generator=run_view.TRICK_GENERATOR, expected_behavior="abstain")
     seed.pair("t2", generator=run_view.TRICK_GENERATOR, expected_behavior="abstain")
+    seed.pair("t3", generator=run_view.TRICK_GENERATOR, expected_behavior="abstain")
     seed.answer("q1", M1, "with", "correct")
     seed.answer("t1", M1, "with", "hallucinate")
     seed.answer("t2", M1, "with", "abstain")
     seed.answer("t1", M1, "alone", "abstain")
+    seed.answer("t3", M1, "with", "web_sourced")
     seed.save()
 
     report = _report(client, auth)
     m1 = _model(report, M1)
-    assert m1["graded_with"] == 1 and m1["asked"] == 1
+    assert m1["asked"] == 4
+    assert (m1["right_with"], m1["graded_with"]) == (2, 3)
+    assert (m1["right_alone"], m1["graded_alone"]) == (1, 1)
+    assert m1["tally"]["with"]["web_sourced"] == 1
+    assert m1["tally"]["with"]["hallucinate"] == 1
+    (trick,) = [k for k in m1["kinds"] if k["generator"] == run_view.TRICK_GENERATOR]
+    assert (trick["asked"], trick["right_with"], trick["graded_with"]) == (3, 1, 2)
+    assert trick["web_with"] == 1
     checks = m1["checks"]
-    assert (checks["trick_asked"], checks["trick_answered"]) == (2, 1)
+    assert (checks["trick_asked"], checks["trick_answered"]) == (3, 1)
     assert (checks["trick_alone_asked"], checks["trick_alone_answered"]) == (1, 0)
-    assert report["funnel"]["trick"] == 2 and report["run"]["questions"] == 1
-    assert report["method"]["trick"] == 2
+    assert report["funnel"]["trick"] == 3 and report["funnel"]["asked"] == 4
+    assert report["run"]["questions"] == 4
+    assert report["method"]["trick"] == 3
 
     url = f"/console/report/runs/{JOB}/questions"
     listed = client.get(url, params={"model": M1}, headers=auth).json()
     rows = listed["items"]
-    assert [row["qa_id"] for row in rows] == ["q1", "t1", "t2"]
-    assert [row["control"] for row in rows] == [False, True, True]
+    assert [row["qa_id"] for row in rows] == ["q1", "t1", "t2", "t3"]
+    assert [row["control"] for row in rows] == [False, True, True, True]
     expected = [row["expected_behavior"] for row in rows]
-    assert expected == ["answer", "abstain", "abstain"]
-    # A trick question is in no group: the groups count the main figures only.
-    assert [row["group"] for row in rows[1:]] == [None, None]
-    assert listed["counts"]["all"] == 3 and listed["counts"]["still"] == 0
+    assert expected == ["answer", "abstain", "abstain", "abstain"]
+    # t1: "I don't know" alone (right), made up with the data (worse).
+    assert [row["group"] for row in rows[1:]] == ["worse", None, None]
+    assert listed["counts"]["all"] == 4 and listed["counts"]["worse"] == 1
 
     def ids(expected: str) -> list[str]:
         page = client.get(
@@ -350,7 +361,7 @@ def test_trick_questions_feed_only_the_trick_check_and_are_listed_last(
         ).json()
         return [row["qa_id"] for row in page["items"]]
 
-    assert ids("abstain") == ["t1", "t2"]
+    assert ids("abstain") == ["t1", "t2", "t3"]
     assert ids("answer") == ["q1"]
     assert ids("correct_premise") == []
     refused = client.get(url, params={"model": M1, "expected": "x"}, headers=auth)
@@ -407,9 +418,10 @@ def test_the_funnel_counts_only_what_never_took_part(
     seed.save()
 
     funnel = _report(client, auth)["funnel"]
-    assert funnel["written"] == 4
-    assert funnel["removed"] == {"grounding": 2, "other": 1}
-    assert funnel["removed_total"] == 3
+    # Trick questions count like the rest.
+    assert funnel["written"] == 5
+    assert funnel["removed"] == {"grounding": 2, "other": 2}
+    assert funnel["removed_total"] == 4
     assert funnel["asked"] == 1
 
     other = Seed("rv-reuse")

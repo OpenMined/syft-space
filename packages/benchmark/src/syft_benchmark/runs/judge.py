@@ -30,7 +30,12 @@ from syft_benchmark.llm import (
 from syft_benchmark.llm.cost import spent
 from syft_benchmark.llm.roles import web_search_for
 from syft_benchmark.runs.fill_in import match_fill_in
-from syft_benchmark.runs.refusal import ABSTAIN_RE, NOT_KNOWING_RE, detect_abstain
+from syft_benchmark.runs.refusal import (
+    ABSTAIN_RE,
+    NOT_KNOWING_RE,
+    detect_abstain,
+    unquoted,
+)
 
 if TYPE_CHECKING:
     from syft_benchmark.db import QaPair
@@ -52,20 +57,20 @@ _MCQ_LETTER = re.compile(r"\b([A-D])\s*[\)\.:]", re.IGNORECASE)
 
 # Two option letters picked together in an answer's first line: opening it
 # ("A and C", "**B) or D)**", "Options A, C") or after "both" anywhere in it.
+# Statements named together are the ones checked ("Statements A and B are
+# true"), not two picks.
 _OPTION = r"\(?([A-D])\b\)?[\s*_]*"
 _JOINED = (
     r"(?:,|&|/|(?i:and|or|y|o|e|ou|et|und|oder|dan|atau)\b)[\s*_]*"
-    r"(?:(?i:options?|statements?)\s+)?\(?([A-D])\b"
+    r"(?:(?i:options?)\s+)?\(?([A-D])\b"
 )
 _MCQ_SEVERAL = (
     re.compile(
-        r"^[\W_]*(?:(?i:both|options?|answers?|statements?|letters?)\s+)?"
-        + _OPTION
-        + _JOINED
+        r"^[\W_]*(?:(?i:both|options?|answers?|letters?)\s+)?" + _OPTION + _JOINED
     ),
-    re.compile(r"(?i:\bboth)\s+(?:(?i:options?|statements?)\s+)?" + _OPTION + _JOINED),
+    re.compile(r"(?i:\bboth)\s+(?:(?i:options?)\s+)?" + _OPTION + _JOINED),
 )
-_BOTH = re.compile(r"\bboth\b", re.IGNORECASE)
+_BOTH = re.compile(r"\bboth\b(?!\s+statements?\b)", re.IGNORECASE)
 _LETTER = re.compile(r"\b([A-D])\b")
 
 # The pick in an answer's first line. A letter marked as an option ("C)",
@@ -75,19 +80,30 @@ _MARKED = re.compile(
     r"(?<![A-Za-z]\.)(?<![A-Za-z]\. )\b([A-D])\s*[\):]"
     r"|^[\W_]*([A-D])\.(?![A-Za-z]|\s[A-Za-z]\.)"
 )
-# "Option C", "Pilihan D", "la opción B"; never a range ("options A–D").
+# "Option C", "Pilihan D", "la opción B"; never a range ("options A–D"). Not
+# "statement C": a line about statements names the ones it checks ("statement
+# A is TRUE", "statements A and B"); only the lie is the pick (``_THE_LIE``).
 _NAMED = re.compile(
-    r"(?i:options?|statements?|answer(?:\s+is)?|choice|letter|pilihan|opsi"
-    r"|jawaban(?:nya)?|pernyataan|opci[oó]n|respuesta|afirmaci[oó]n)"
+    r"(?i:options?|answer(?:\s+is)?|choice|letter|pilihan|opsi"
+    r"|jawaban(?:nya)?|opci[oó]n|respuesta)"
     r"\s*:?[\s*_]*\(?([A-D])\b"
     r"(?![\s*_]*(?:[-–—]|(?i:to|sampai|hingga|a)\s)[\s*_]*\(?[A-D]\b)"
 )
 _ALONE = re.compile(r"^[\W_]*([A-D])[\W_]*$")
+_FALSE_WORD = (
+    r"(?i:false|the\s+lie|lie|incorrect|untrue|wrong|not\s+true"
+    r"|falsa|falso|la\s+mentira|salah|keliru|tidak\s+benar)"
+)
 # Two truths and a lie: "C is false" picks C even when the line goes on with
-# "A is true".
+# "A is true"; so do "the false statement is C" and "Pernyataan C salah".
 _THE_LIE = re.compile(
-    r"\b([A-D])\b\)?[\s*_]*(?i:is|was)\s+(?i:the\s+)?"
-    r"(?i:false|the\s+lie|lie|incorrect|untrue|wrong|not\s+true)\b"
+    r"\b([A-D])\b\)?[\s*_]*(?:(?i:is|was|es|adalah)\s+)?(?i:the\s+)?"
+    + _FALSE_WORD
+    + r"\b"
+    r"|(?i:the\s+)?"
+    + _FALSE_WORD
+    + r"[\s*_]+(?i:statement|one|option|afirmaci[oó]n|pernyataan)?"
+    r"[\s*_]*(?i:is|es|adalah|:)[\s*_]*\(?([A-D])\b"
 )
 
 
@@ -249,9 +265,10 @@ def picked_option(answer: str) -> str | None:
     """The one option letter the answer's first line picks; None — none,
     several, or the line says the model does not know."""
     first = next((line for line in (answer or "").splitlines() if line.strip()), "")
-    if ABSTAIN_RE.search(first) or NOT_KNOWING_RE.search(first):
+    said = unquoted(first)
+    if ABSTAIN_RE.search(said) or NOT_KNOWING_RE.search(said):
         return None
-    lie = {m.group(1) for m in _THE_LIE.finditer(first)}
+    lie = {m.group(1) or m.group(2) for m in _THE_LIE.finditer(first)}
     if len(lie) == 1:
         return lie.pop()
     found = {

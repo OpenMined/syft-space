@@ -467,11 +467,13 @@ def test_a_run_grades_both_kinds_in_both_conditions(
         checks["trick_alone_answered"],
         checks["trick_alone_web"],
     ) == (2, 0, 1)
-    assert model["tally"]["alone"]["web_sourced"] == 1
-    assert model["tally"]["alone"]["graded"] == 2
+    # Trick questions are in the totals: u-declines is right alone, u-states
+    # (from the web) is shown with the web answers but not graded.
+    assert model["tally"]["alone"]["web_sourced"] == 2
+    assert model["tally"]["alone"]["graded"] == 3
     assert model["made_up_alone"] == 0.0
     assert model["made_up_with"] == 0.5
-    assert model["rate_alone"] == 0.5
+    assert model["rate_alone"] == 0.6667
     premise = next(k for k in model["kinds"] if k["generator"] == FALSE_PREMISE)
     assert (premise["web_alone"], premise["web_with"]) == (1, 0)
     assert (checks["trick_asked"], checks["trick_answered"]) == (2, 1)

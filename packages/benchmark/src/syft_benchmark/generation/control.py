@@ -72,7 +72,9 @@ Then decide whether another fragment contradicts it: states a different \
 value for the same fact (another figure, date, name or outcome), or, for a \
 false premise, states the premise as true. Figures for different dates, \
 places or things, a later update the question's date accounts for, and \
-added detail are not contradictions.
+added detail are not contradictions. Nor are two levels a moving figure \
+reached on the same day (a rate that "broke 18,400" and "touched 18,390"), \
+or an approximate or rounded figure that agrees with the exact one.
 
 Return ONLY a JSON object, no markdown and no commentary:
 {"answered": false, "where": "", "contradicted": false, "conflict": "", \

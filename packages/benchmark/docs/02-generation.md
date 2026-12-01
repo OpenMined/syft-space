@@ -429,8 +429,9 @@ the outlet is the front matter's `source` where returned, else the article
 address's site; missing fields are left out). The same call asks whether
 another chunk contradicts the answer: a different figure, date, name or
 outcome for the same fact (figures for different dates or things, a later
-update and added detail are not), or, for a false premise, a chunk stating
-the premise as true.
+update, added detail, two levels a moving figure reached on the same day and
+an approximate figure that agrees with the exact one are not), or, for a
+false premise, a chunk stating the premise as true.
 
 - Found → on to the web check. A question that makes no sense finds nothing.
 - Found, but another chunk contradicts it → rejected (`corpus_contradiction`,

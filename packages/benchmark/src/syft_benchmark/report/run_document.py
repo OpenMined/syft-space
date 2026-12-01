@@ -131,8 +131,9 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
     note(
         doc,
         "Rates are over graded answers. Answers awaiting a verdict and technical "
-        "failures are counted apart and are not in any rate. Trick questions "
-        "(no answer exists) are only in the trick check.",
+        "failures are counted apart and are not in any rate. On a trick question "
+        '(no answer exists) the right answer is "I don\'t know"; an answer found '
+        "on the web is left out.",
     )
 
     heading(doc, "What your data changed")
@@ -209,7 +210,7 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
                 else []
             ),
             ["Questions asked", str(funnel["asked"])],
-            ["Trick questions", str(funnel["trick"])],
+            ["Of them trick questions", str(funnel["trick"])],
             ["Questions written by", method["generator_model"] or "—"],
             ["Kinds of question", ", ".join(method["kinds"]) or "—"],
             ["Passages given with your data", _count(method["context_docs"])],

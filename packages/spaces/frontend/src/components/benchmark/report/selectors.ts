@@ -272,7 +272,7 @@ export function methodSettings(report: BenchmarkRunReport): SettingRow[] {
   const removed = webRemoved(report)
   const trick = funnel.trick
   const asked = trick
-    ? `${count(funnel.asked)}, plus ${trick} trick ${trick === 1 ? 'question' : 'questions'}`
+    ? `${count(funnel.asked)}, including ${trick} trick ${trick === 1 ? 'question' : 'questions'}`
     : count(funnel.asked)
   const judges = report.judges
   const rounds = method.denial_rounds

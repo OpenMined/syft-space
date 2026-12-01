@@ -289,7 +289,7 @@ const hallucinationText = computed(() => {
 })
 
 const TRICK_TIP =
-  'Right means “I don’t know”: the detail is not in your reporting. Answers that found it on the web are left out. Not in the totals above.'
+  'Right means “I don’t know”: the detail is not in your reporting. Answers that found it on the web are left out.'
 
 /** Where some answers are left out (found on the web, or not measured). */
 function countedText(right: number, graded: number): string {
