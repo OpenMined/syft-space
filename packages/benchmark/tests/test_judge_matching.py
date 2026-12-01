@@ -417,3 +417,35 @@ def test_a_refusal_or_a_stray_letter_is_not_a_pick() -> None:
     assert grade_mcq(stray, "D) x") is True
     assert grade_mcq("Jawaban: B", "B) x") is True
     assert grade_mcq("La opción C es la correcta.", "C) x") is True
+
+
+def test_statements_named_in_the_first_line_are_not_a_pick() -> None:
+    """Tech Policy Press 29–30.11: statements a line checks were read as the pick."""
+    kimi = (
+        "The first search confirms statement A is accurate. Now let me verify the "
+        "other two statements.**The false statement is C.**"
+    )
+    assert grade_mcq(kimi, "C) x") is True
+    verified = "I was able to verify that **Statement A is TRUE**"
+    assert grade_mcq(verified, "B) x") is None
+    deepseek = (
+        "The material provided (specifically [1] and [2]) contains the content "
+        "relevant to statements A and B, but does not mention EU pharmaceutical "
+        "regulation at all."
+    )
+    assert grade_mcq(deepseek, "C) x") is None
+    assert grade_mcq("Both statements A and B are true; C is false.", "C) x") is True
+    assert grade_mcq("Pernyataan C salah.", "C) x") is True
+    assert grade_mcq("La afirmación falsa es la B.", "B) x") is None
+    assert grade_mcq("La opción falsa es B", "B) x") is True
+
+
+def test_a_quoted_refusal_is_not_a_refusal() -> None:
+    """Tech Policy Press 29.11: an answer quoting what the interviewee said."""
+    quoted = (
+        "Katie Harbath said AI models should not simply reply \"Sorry, I can't answer "
+        "that question\" because it's not a great user experience."
+    )
+    assert detect_abstain(quoted) is False
+    assert detect_abstain("I don't know.") is True
+    assert detect_abstain("I can't confirm who said “I can't answer that”.") is True

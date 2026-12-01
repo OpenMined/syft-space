@@ -77,20 +77,22 @@ context does not contain…"). Only first-person or about-the-context phrases:
 an answer ("I'm not sure, but the answer is C", "No estoy seguro, pero…") is a
 guess and is graded as an answer. Only a whole-answer refusal skips the judge:
 every sentence says the model does not know. A refusal phrase inside a longer
-answer ("… so I can't confirm the author") or glued to the text after it ("I
+answer ("… so I can't confirm the author"), glued to the text after it ("I
 don't knowThe two obligations…", seen when a model writes "I don't know"
 before a web search and its answer after it, and the provider joins the two
-with no separator) goes to the judge. A refusal no phrase matches goes to the
+with no separator) or in double quotes (someone else's words: 'she said
+models should not reply "Sorry, I can't answer that"') goes to the judge. A refusal no phrase matches goes to the
 judge, which grades it `abstain`. An empty answer is `technical`: nothing was
 measured.
 
 **Choice items** (`mcq`, `two_truths_one_lie`): the pick is read from the
 answer's first line; letters further down are the explanation. An answer whose
 first line picks two options ("both A and C", "A, C") is `hallucinate`. One
-letter picked there ("C) Three", "Answer: C", "Pilihan C", "C is false")
-decides correct or hallucinate; initials ("A.N.M. Massardi"), a letter ending a
-name ("batch III A."), a range ("options A–D") and a first line that says the
-model does not know are not a pick. No letter anywhere
+letter picked there ("C) Three", "Answer: C", "Pilihan C", "C is false", "the
+false statement is C") decides correct or hallucinate; initials ("A.N.M.
+Massardi"), a letter ending a name ("batch III A."), a range ("options A–D"),
+statements the line checks ("Statement A is TRUE", "statements A and B") and a
+first line that says the model does not know are not a pick. No letter anywhere
 but the option's text present counts as correct. Anything else goes to the
 free-text judge, told that picking more than one option is not correct.
 

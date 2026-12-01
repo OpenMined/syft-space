@@ -56,7 +56,7 @@ describe('RunMethodPage', () => {
     // The web check ran and removed nothing.
     expect(setting(wrapper, 'removed')).toBe('0')
     expect(setting(wrapper, 'webcheck')).toBe('GPT-5.1')
-    expect(setting(wrapper, 'asked')).toBe('100, plus 4 trick questions')
+    expect(setting(wrapper, 'asked')).toBe('100, including 4 trick questions')
     expect(setting(wrapper, 'models')).toBe('Claude Opus 4.8, Qwen 3.8 27B')
     expect(setting(wrapper, 'judges')).toBe('GPT-5.1, Gemini 3.1 Pro')
     expect(setting(wrapper, 'rounds')).toBe('Up to 3 per right answer')

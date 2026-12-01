@@ -234,13 +234,14 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
 
     report = _report(client, auth, cid)
     (m1,) = report["models"]
-    # q1 and q2 from A, q3 and q4 from B; q2 counts once, from A.
-    assert m1["asked"] == 4
+    # q1, q2 and the trick question from A, q3 and q4 from B; q2 counts once,
+    # from A.
+    assert m1["asked"] == 5
     assert (m1["right_alone"], m1["graded_alone"]) == (2, 4)
-    assert (m1["right_with"], m1["graded_with"]) == (4, 4)
-    assert m1["rate_alone"] == 0.5 and m1["rate_with"] == 1.0
-    assert m1["lift"] == 50
-    assert m1["made_up_alone"] == 0.25 and m1["made_up_with"] == 0.0
+    assert (m1["right_with"], m1["graded_with"]) == (4, 5)
+    assert m1["rate_alone"] == 0.5 and m1["rate_with"] == 0.8
+    assert m1["lift"] == 30
+    assert m1["made_up_alone"] == 0.25 and m1["made_up_with"] == 0.2
     assert m1["tally"]["alone"]["abstain"] == 1
     assert m1["groups"] == {"fixed": 2, "either": 2, "still": 0, "worse": 0}
     checks = m1["checks"]
@@ -250,7 +251,7 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
 
     run = report["run"]
     assert run["job_id"] == cid and run["window_days"] is None
-    assert run["questions"] == 4 and run["articles"] == 4
+    assert run["questions"] == 5 and run["articles"] == 5
     assert run["articles_new"] == 6
     assert run["created_at"] == T0.isoformat()
     assert run["combined"]["members"] == 2
@@ -259,11 +260,11 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
     assert report["method"]["trick"] == 1
 
     assert report["funnel"] == {
-        "written": 5,
+        "written": 6,
         "removed": {"grounding": 1},
         "removed_total": 1,
         "unchecked": None,
-        "asked": 5,
+        "asked": 6,
         "trick": 1,
     }
     assert report["method"]["cost"] == {
@@ -307,8 +308,8 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
 
     first, second = report["members"]
     assert (first["job_id"], second["job_id"]) == (A, B)
-    assert (first["questions"], second["questions"]) == (2, 3)
-    assert (first["documents"], second["documents"]) == (2, 3)
+    assert (first["questions"], second["questions"]) == (3, 3)
+    assert (first["documents"], second["documents"]) == (3, 3)
     assert (first["cost_usd"], second["cost_usd"]) == (0.8, 1.2)
     assert first["state"] == "succeeded" and first["stopped"] is None
 
@@ -573,7 +574,7 @@ def test_members_are_flattened_added_and_dropped(
     more.save(params=_params([J1]), created_at=T0 + timedelta(hours=6))
 
     first = _create(client, auth, A, B)["job_id"]
-    assert _report(client, auth, first)["run"]["questions"] == 4
+    assert _report(client, auth, first)["run"]["questions"] == 5
     # A combined run as a member stands for its members.
     second = _create(client, auth, first, C)["job_id"]
     with session_scope() as session:
@@ -586,7 +587,7 @@ def test_members_are_flattened_added_and_dropped(
     )
     assert grown.status_code == 200, grown.text
     assert grown.json()["combined"]["members"] == 3
-    assert _report(client, auth, first)["run"]["questions"] == 5
+    assert _report(client, auth, first)["run"]["questions"] == 6
     not_combined = client.post(
         f"/console/report/combined/{A}/members", json={"job_ids": [D]}, headers=auth
     )
@@ -595,7 +596,7 @@ def test_members_are_flattened_added_and_dropped(
     assert client.delete(f"/console/report/runs/{D}", headers=auth).status_code == 204
     with session_scope() as session:
         assert combined_view.member_ids(session, first) == [A, B]
-    assert _report(client, auth, first)["run"]["questions"] == 4
+    assert _report(client, auth, first)["run"]["questions"] == 5
 
     assert client.delete(f"/console/report/runs/{B}", headers=auth).status_code == 204
     with session_scope() as session:

@@ -522,7 +522,7 @@ def _observations(
 def _entry_of(
     rows: list[tuple[Result, Run]], pair: QaPair, judges: Sequence[str]
 ) -> dict[str, Any]:
-    """An index entry for a question the index leaves out (a trick question)."""
+    """An index entry for a question the index leaves out."""
     panel = [*judges, ""]
     verdicts: dict[str, str | None] = {}
     overridden = False
@@ -536,6 +536,7 @@ def _entry_of(
         verdicts[arm] = picked.counted.verdict if picked.counted is not None else None
         overridden = overridden or picked.override is not None
     model = rows[0][1].model if rows else ""
+    trick = pair.generator == run_view.TRICK_GENERATOR
     return {
         "qa_id": pair.id,
         "n": 0,
@@ -545,7 +546,10 @@ def _entry_of(
             model: [
                 verdicts[ALONE],
                 verdicts[WITH],
-                run_view.group_of(verdicts[ALONE], verdicts[WITH]),
+                run_view.group_of(
+                    run_view.scored(trick, verdicts[ALONE]),
+                    run_view.scored(trick, verdicts[WITH]),
+                ),
                 overridden,
             ]
         },

@@ -223,12 +223,7 @@ def test_the_read_api_is_fast_on_a_full_run() -> None:
         cold_s = time.perf_counter() - started
         assert cold.status_code == 200, cold.text
         report = cold.json()
-        trick = sum(
-            1
-            for n in range(QUESTIONS)
-            if GENERATORS[n % len(GENERATORS)] == "unanswerable_property"
-        )
-        assert report["run"]["questions"] == QUESTIONS - trick
+        assert report["run"]["questions"] == QUESTIONS
         assert len(report["models"]) == len(MODELS)
 
         model = MODELS[0]
