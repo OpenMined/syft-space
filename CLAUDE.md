@@ -52,6 +52,18 @@ repository.
 - **Tooling**: `ruff` and strict `mypy` are configured in
   `packages/benchmark/pyproject.toml` and run from that directory
 
+### Embedding Structure (`packages/embedding`)
+
+The embedding service: turns text into vectors for the Space. A service in its
+own right, with its own `pyproject.toml`; one instance serves one model.
+
+- **Package**: `src/syft_embedding/` (a FastAPI app; `backend.py` is the port
+  every backend implements, `service.py` the core, `api.py` the HTTP API)
+- **Contract**: the Space and the service talk over HTTP and **must not import
+  each other**. The API is in [the README](packages/embedding/README.md#api).
+- **Tooling**: `ruff` and strict `mypy`, run from `packages/embedding/`
+  (`uv run ruff check src tests`, `uv run mypy src tests`, `uv run pytest`)
+
 ## Development Commands
 
 ### Backend Development

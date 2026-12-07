@@ -5,7 +5,8 @@ repos:
     hooks:
       # Run the linter on all Python (each package resolves its own
       # [tool.ruff] config per-file: packages/spaces/backend/,
-      # packages/station/backend/, packages/benchmark/, scripts).
+      # packages/station/backend/, packages/benchmark/, packages/embedding/,
+      # scripts).
       - id: ruff
         args: [--fix]
       # Run the formatter on all Python.
