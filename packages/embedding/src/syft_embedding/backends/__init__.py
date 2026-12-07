@@ -15,6 +15,11 @@ def build_backend(settings: Settings) -> Backend:
             dimension=settings.dimensions,
             max_tokens=settings.max_tokens,
         )
+    if settings.backend is BackendKind.LOCAL:
+        # Imported here: the local backend pulls in PyTorch.
+        from syft_embedding.backends.local import LocalBackend
+
+        return LocalBackend(settings)
     raise NotImplementedError(
         f"the {settings.backend.value!r} backend is not built yet; "
         "set SYFT_EMBEDDING_BACKEND=fake"

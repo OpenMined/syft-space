@@ -52,11 +52,16 @@ class FakeBackend(Backend):
     def info(self) -> ModelInfo:
         return self._info
 
-    async def embed(self, texts: list[str], input_type: InputType) -> EmbedResult:
+    async def embed(
+        self, texts: list[str], input_type: InputType, truncate: bool = False
+    ) -> EmbedResult:
+        limit = self._info.max_tokens
+        if truncate:
+            texts = [text[: limit * _CHARS_PER_TOKEN] for text in texts]
         counts = [count_tokens(text) for text in texts]
         for index, tokens in enumerate(counts):
-            if tokens > self._info.max_tokens:
-                raise InputTooLongError(index, tokens, self._info.max_tokens)
+            if tokens > limit:
+                raise InputTooLongError(index, tokens, limit)
         vectors = [self._vector(text, input_type) for text in texts]
         return EmbedResult(vectors=vectors, prompt_tokens=sum(counts))
 

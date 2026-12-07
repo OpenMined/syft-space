@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -77,7 +78,7 @@ def test_info_lists_the_one_served_model(client: TestClient) -> None:
                 "id": MODEL,
                 "dimension": 8,
                 "max_tokens": 512,
-                "tokenizer": {"kind": "heuristic", "id": "chars-div-4"},
+                "tokenizer": {"kind": "heuristic", "id": "chars-div-4", "files": []},
             }
         ],
     }
@@ -166,6 +167,44 @@ def test_over_long_input_is_rejected_not_truncated() -> None:
         assert "input 1" in error["message"]
 
 
+def test_truncate_cuts_over_long_input_instead_of_rejecting() -> None:
+    with _serving(FakeBackend(max_tokens=4)) as client:
+        response = client.post(
+            "/v1/embeddings",
+            json={"model": MODEL, "input": ["ok", "x" * 40], "truncate": True},
+        )
+        assert response.status_code == 200
+        assert response.json()["usage"]["prompt_tokens"] == 1 + 4
+
+
+class _FileBackend(FakeBackend):
+    """A fake that has one tokenizer file to serve."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self._path = path
+
+    def tokenizer_file(self, name: str) -> Path | None:
+        return self._path if name == self._path.name else None
+
+
+def test_a_tokenizer_file_is_served_by_name(tmp_path: Path) -> None:
+    path = tmp_path / "tokenizer.json"
+    path.write_text('{"version": "1.0"}')
+    with _serving(_FileBackend(path)) as client:
+        response = client.get("/tokenizer/tokenizer.json", params={"model": MODEL})
+        assert response.status_code == 200
+        assert response.json() == {"version": "1.0"}
+
+        missing = client.get("/tokenizer/vocab.txt")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "tokenizer_file_not_found"
+
+        other = client.get("/tokenizer/tokenizer.json", params={"model": "other"})
+        assert other.status_code == 404
+        assert other.json()["error"]["code"] == "model_not_found"
+
+
 @pytest.mark.parametrize(
     "body",
     [{"input": "hello"}, {"model": MODEL}, {"model": MODEL, "input": [1, 2]}],
@@ -234,3 +273,14 @@ def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
 def test_the_default_backend_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SYFT_EMBEDDING_BACKEND", raising=False)
     assert Settings().backend is BackendKind.LOCAL
+
+
+def test_an_empty_variable_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYFT_EMBEDDING_DEVICE", "")
+    monkeypatch.setenv("SYFT_EMBEDDING_MODEL", "")
+    monkeypatch.setenv("SYFT_EMBEDDING_QUERY_PREFIX", "")
+    settings = Settings()
+    assert settings.device is None
+    assert settings.model is None
+    # An empty prefix is a choice: no prefix.
+    assert settings.query_prefix == ""

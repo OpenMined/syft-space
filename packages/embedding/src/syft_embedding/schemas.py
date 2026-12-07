@@ -18,6 +18,8 @@ class EmbeddingRequest(BaseModel):
     encoding_format: Literal["float"] = "float"
     # Ours: whether the texts are searched for or searched in.
     input_type: InputType = InputType.DOCUMENT
+    # Ours: cut an over-long text at the model's limit instead of rejecting it.
+    truncate: bool = False
 
 
 class EmbeddingItem(BaseModel):
@@ -41,6 +43,7 @@ class EmbeddingResponse(BaseModel):
 class TokenizerOut(BaseModel):
     kind: str
     id: str
+    files: list[str]
 
 
 class ModelOut(BaseModel):
