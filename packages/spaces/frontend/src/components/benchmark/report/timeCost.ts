@@ -72,6 +72,12 @@ export function costParts(method: BenchmarkRunReport['method']): CostPart[] | nu
   return parts.map((p) => ({ ...p, width: `${((p.usd / total) * 100).toFixed(1)}%` }))
 }
 
+/** What the Exa API searches cost, already inside the roles; null when it ran none. */
+export function exaCost(method: BenchmarkRunReport['method']): number | null {
+  const usd = method.cost?.exa_usd
+  return typeof usd === 'number' && usd > 0 ? usd : null
+}
+
 /** The bar's accessible name. */
 export function costLabel(parts: CostPart[], usd: (x: number) => string): string {
   return `Cost by role: ${parts.map((p) => `${p.label} ${usd(p.usd)}`).join(', ')}`

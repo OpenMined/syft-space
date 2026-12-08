@@ -284,6 +284,11 @@
               <b class="font-semibold tabular-nums">{{ usdText(p.usd) }}</b>
             </span>
           </div>
+          <Hint v-if="exa !== null" :text="EXA_COST_TIP">
+            <span class="text-xs text-muted-foreground" data-testid="exa-cost"
+              >Exa search, included above: {{ usdText(exa) }}</span
+            >
+          </Hint>
         </div>
       </div>
     </section>
@@ -316,7 +321,7 @@ import AlertBadge from './AlertBadge.vue'
 import { useReport, useRun } from './context'
 import { useDetails } from './details/useDetails'
 import { barWidth, count, DASH, dayTime, points, utcStamp } from './figures'
-import { modelName, REGRADE_TIP, regradeText, vendorName } from './labels'
+import { EXA_COST_TIP, modelName, REGRADE_TIP, regradeText, vendorName } from './labels'
 import { methodLocation, modelLocation, runLocation } from './routing'
 import { runHeading, triggerLabel } from './combined'
 import { reaskName } from './reask'
@@ -336,6 +341,7 @@ import {
   costLabel,
   costParts,
   customerCost,
+  exaCost,
   runDuration,
   startFinishText,
   tookText,
@@ -356,6 +362,7 @@ const took = computed(() => (data.value ? runDuration(data.value.run) : null))
 const startFinish = computed(() => (data.value ? startFinishText(data.value.run) : null))
 const cost = computed(() => (data.value ? customerCost(data.value.method) : null))
 const parts = computed(() => (data.value ? costParts(data.value.method) : null))
+const exa = computed(() => (data.value ? exaCost(data.value.method) : null))
 const removed = computed(() => (data.value ? webRemoved(data.value) : null))
 const other = computed(() => (data.value ? otherNotAsked(data.value) : null))
 

@@ -93,11 +93,13 @@
         v-model:form="form"
         :connection-id="connectionId"
         :judge-one-label="judgeOneLabel"
+        :capabilities="target.capabilities"
       />
       <AskStep
         v-model:form="form"
         :connection-id="connectionId"
         :skipped-names="skippedRepeats.map(nameOf)"
+        :capabilities="target.capabilities"
       />
       <GradeStep v-model:form="form" :connection-id="connectionId" :judge-slots="judgeSlots" />
       <RunSettings
@@ -197,6 +199,7 @@ import WriteStep from '@/components/benchmark/setup/WriteStep.vue'
 import { findClashes, monteCarloSkipped } from '@/components/benchmark/setup/models'
 import {
   buildRequest,
+  exaProblemsOf,
   formFromTarget,
   problemsOf,
   runProblemsOf,
@@ -307,7 +310,14 @@ const dirty = computed(
     !!target.value && !!request.value && !sameRequest(request.value, storedRequest(target.value)),
 )
 
-const problems = computed(() => (form.value ? problemsOf(form.value, kinds.value) : []))
+const problems = computed(() =>
+  form.value
+    ? [
+        ...problemsOf(form.value, kinds.value),
+        ...exaProblemsOf(form.value, target.value?.capabilities),
+      ]
+    : [],
+)
 const runProblems = computed(() => (form.value ? runProblemsOf(form.value) : []))
 
 const locked = computed(() => Boolean(activeJob.value) || acting.value)

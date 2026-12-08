@@ -38,6 +38,7 @@ from syft_benchmark.generation.article_dates import DATE_KEY, URL_KEY
 from syft_benchmark.generation.web_check import is_mirror
 from syft_benchmark.llm.web_search import (
     cites_article,
+    exa_cost_of,
     search_exclusion_of,
     search_over_cap_of,
 )
@@ -61,6 +62,11 @@ from syft_benchmark.report.filter_view import (
     counts_of,
     job_decisions,
     job_pairs,
+)
+from syft_benchmark.report.search_pages import (
+    finds_article,
+    queries_in,
+    queries_text,
 )
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE
@@ -239,6 +245,22 @@ def _first(record: dict[str, Any], *keys: str) -> Any:
 
 def _lines(items: Iterable[Any]) -> str:
     return "\n".join(f"- {item}" for item in items)
+
+
+# The run sheet's line for the Exa API engine's searches: already inside the
+# roles' costs and the total.
+EXA_COST_ROW = "Cost: Exa search, included above (USD)"
+
+# How the answers sheet names a call's search engine (``web_search``).
+ENGINE_NAMES = {"plugin": "Exa via OpenRouter", "native": "native", "exa": "Exa API"}
+
+
+def _engine(call: dict[str, Any]) -> Any:
+    """The call's search engine as the sheet names it; None — not recorded."""
+    if "web_search" not in call:
+        return None
+    engine = call["web_search"]
+    return ENGINE_NAMES.get(engine, engine) if isinstance(engine, str) else engine
 
 
 def _citations(found: Any) -> str:
@@ -569,7 +591,9 @@ ANSWER_COLS = (
     Col("Searches", 9),
     Col("Over search cap", 9),
     Col("Citations", 40, long=True),
+    Col("Search queries", 60, long=True),
     Col("Cites the article", 9),
+    Col("Found the article", 9),
     Col("Cites a mirror", 9),
     Col("Domains excluded", 9),
     Col("Search unused", 9),
@@ -583,6 +607,7 @@ ANSWER_COLS = (
     Col("Shown assumed", 9),
     Col("Latency (s)", 9),
     Col("Cost (USD)", 10),
+    Col("Exa cost (USD)", 10),
     *(Col(name, 10) for name in TEXT_METRICS),
 )
 _A = {col.title: n for n, col in enumerate(ANSWER_COLS)}
@@ -725,15 +750,17 @@ def _answer_rows(
         audit.get("responder_prompt"),
         audit.get("context"),
         result.answer,
-        call.get("web_search") if "web_search" in call else None,
+        _engine(call),
         requests if isinstance(requests, int) else unknown,
         over if over is not None else unknown,
         _citations(audit.get("citations")),
+        queries_text(queries_in(audit)) or None,
         (
             cites_article(list(audit.get("citations") or []), lead.article_url)
             if "citations" in audit
             else None
         ),
+        finds_article(queries_in(audit), lead.article_url),
         _cites_mirror(audit.get("citations"), mirrors),
         search_exclusion_of(audit),
         audit.get("web_search_unused") if "web_search_unused" in audit else None,
@@ -747,6 +774,7 @@ def _answer_rows(
         True if shown.assumed else None,
         result.latency_s,
         call.get("cost_usd"),
+        exa_cost_of(audit),
         *(metrics.get(name) for name in TEXT_METRICS),
     ]
     out = [first]
@@ -758,6 +786,8 @@ def _answer_rows(
         row[_A["Answer"]] = entry.get("answer")
         row[_A["Latency (s)"]] = entry.get("latency_s")
         row[_A["Cost (USD)"]] = entry.get("cost_usd")
+        row[_A["Exa cost (USD)"]] = entry.get("exa_cost_usd")
+        row[_A["Search queries"]] = queries_text(queries_in(entry)) or None
         return row
 
     graded = [a for a in rows if a.result.judge_model != OWNER_OVERRIDE]
@@ -885,6 +915,7 @@ def _run_rows(
     by_role = _dict(cost.get("by_role"))
     for role in ("writer", "web_check", "subjects", "judges"):
         rows.append([f"Cost: {role} (USD)", by_role.get(role)])
+    rows.append([EXA_COST_ROW, cost.get("exa_usd")])
     rows += [
         ["Cost of all priced calls (USD)", cost.get("usd_calls")],
         ["Key spend before (USD)", cost.get("spend_before")],
@@ -1235,6 +1266,7 @@ def _combined_run_rows(
     ]
     for role, usd in _dict(cost.get("by_role")).items():
         rows.append([f"Cost: {role} (USD)", usd])
+    rows.append([EXA_COST_ROW, cost.get("exa_usd")])
     rows += [
         ["Cost of all priced calls (USD)", cost.get("usd_calls")],
         ["Key spend before (USD)", cost.get("spend_before")],

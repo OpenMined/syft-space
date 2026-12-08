@@ -288,8 +288,9 @@ through a chat has none of these limits — [05-judging.md](05-judging.md#judgin
 | `subject_models` | empty | Models under test; empty — the generator model |
 | `web_search_closed_book` | `true` | The model under test may search the web in arm A |
 | `web_search_with_context` | `true` | The same in arm C |
-| `web_search_engine` | `plugin` | `plugin`: the Exa engine (OpenRouter's web plugin); `native`: the model's own search; `auto`: native when the catalogue says the model has it, else Exa |
-| `web_search_max_results` | `5` | Results per search with the Exa engine (1–20) |
+| `web_search_engine` | `plugin` | `plugin`: Exa through OpenRouter; `exa`: the Exa API, called by the benchmark, any provider (needs the Exa key); `native`: the model's own search; `auto`: native when the catalogue says the model has it, else `plugin` |
+| `web_search_max_results` | `5` | Results per search with Exa, `plugin` or `exa` (1–20) |
+| `exa_max_characters` | `2000` | Page text per Exa result with `exa`: what the model is shown and what is kept |
 | `web_search_max_calls` | `1` | Searches one answer of a tested model may make (up to 30); `0` — no cap of ours, the provider's own limit (up to 30 on OpenRouter) |
 | `web_search_excluded_domains` | empty | Domains the tested models' and the web check's searches leave out (up to 20), e.g. the measured publisher's |
 | `web_check_mirror_domains` | empty | The publisher's reprints and social accounts: left out of the same searches, flagged in the report |
@@ -311,12 +312,35 @@ save). Only where nothing sets it does a launch move from 3 to 5; that changes
 the launch's settings hash, so it is not combined with earlier launches. A
 re-ask runs with its source launch's snapshot.
 
-Web search applies only to models the catalogue can search with. A model that
+Web search with `plugin` or `native` applies only to models the catalogue can
+search with (see "The Exa API engine" below for `exa`). A model that
 takes tools gets OpenRouter's `web_search` tool, forced: `tool_choice:
 required`, then the named tool if the provider refuses that; a model without
 tools, or one that refuses both, gets the web plugin. An answer that shows no
 search (nothing cited, no searches reported, or a search call written as text)
 is asked once more with the Exa plugin, which always searches. Judging settings — [05-judging.md](05-judging.md).
+
+**The Exa API engine (`exa`).** The benchmark searches itself instead of
+handing search to the provider. A model that takes tools is offered a
+`web_search` function (forced, then unforced if refused); the benchmark runs
+each call against the Exa API and returns the pages' text. A model without
+tool calling gets one search on the question, put into its prompt. It works
+with any provider, a local Ollama included, and differs from `plugin` in what
+is recorded: the search count is exact (`web_search_requests`), every query is
+kept with the pages it found (`call.web_search_queries`: url, title, date,
+text), the excluded domains always apply, and the cap is the benchmark's own
+(`web_search_max_calls`; `0` — at most 8). What Exa charges is part of the
+call's `cost_usd` and the run's total and budget cap, and is also kept on its
+own (`call.exa_cost_usd`, the job's `cost.exa_usd`). It needs the Exa key
+([01-setup.md](01-setup.md#the-exa-api)); without it the engine is not offered
+and a launch or save that names it is refused (422).
+
+If Exa refuses the key (no credit, revoked: 401/402/403) or stays down after
+retries, an OpenRouter call is redone with OpenRouter's own Exa (`plugin`), so
+the run goes on; the call records `web_search: plugin` and why
+(`call.web_search_fallback`), and the Exa spent before the switch stays in its
+cost. A refused key is not asked again for 10 minutes. With any other provider
+the call fails as before.
 
 **Search in both arms.** Each arm has its own switch
 (`web_search_closed_book`, `web_search_with_context`); both are on by default,
@@ -325,8 +349,8 @@ endpoint's data alone. A launch that searches in only one of them gets a note
 in the job's `message`.
 
 **Engine and cap.** The default engine is Exa (`plugin`) for every role: the
-same search for every model, and the only one that leaves out the excluded
-domains for all of them. `native` and `auto` stay selectable. The web check
+same search for every model, and with `exa` the only ones that leave out the
+excluded domains for all of them. `exa`, `native` and `auto` stay selectable. The web check
 has its own engine and cap (`web_check_engine`, `web_check_max_calls`,
 [02-generation.md](02-generation.md)). A tested model's
 answer may search at most `web_search_max_calls` times (default 1; `0` — no
@@ -350,10 +374,17 @@ ignores the list and Google's refuses it, so for those (and any other native
 search) it is not sent and the model searches unfiltered; the engine is not
 switched. Every answer records whether it applied (`call.web_search_exclusion`,
 [07-audit.md](07-audit.md)), the report marks an answer it did not apply to,
-and `web_search_engine: plugin` (Exa for every model) applies it everywhere.
+and `web_search_engine: plugin` or `exa` (Exa for every model) applies it
+everywhere.
 The job's `message` counts the answers it was not applied to, per model, and
 the Space's settings form warns before a run when the engine is `native` or
 `auto` and a tested model's own search may ignore the list.
+
+**Found the article.** With `exa` the report also checks the pages the search
+found, not only the ones cited: an answer whose search found the question's
+own article (same address) is marked "Found this article" in the question
+view (`found_article`) and in the export's "Found the article" column, beside
+"Cites the article".
 
 **Mirrors.** `web_check_mirror_domains` (sites that reprint the publisher,
 and its social accounts, e.g. `linkedin.com/company/tech-policy-press`) is

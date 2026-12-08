@@ -317,6 +317,7 @@ def combined_cost(members: Sequence[Job]) -> dict[str, Any] | None:
         for role, usd in (c.get("by_role") or {}).items():
             if isinstance(usd, int | float):
                 by_role[role] = round(by_role.get(role, 0.0) + usd, 6)
+    exa = _sum([c.get("exa_usd") for c in costs])
     return {
         "spend_before": costs[0].get("spend_before"),
         "spend_after": costs[-1].get("spend_after"),
@@ -324,7 +325,7 @@ def combined_cost(members: Sequence[Job]) -> dict[str, Any] | None:
         "usd_calls": _sum([c.get("usd_calls") for c in costs]),
         "total_usd": _sum([c.get("total_usd") for c in costs]),
         "by_role": by_role or None,
-    }
+    } | ({"exa_usd": exa} if exa is not None else {})
 
 
 def _answer_latencies(

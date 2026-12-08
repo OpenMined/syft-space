@@ -5,6 +5,7 @@ import type {
   BenchmarkFilterDecision,
   BenchmarkRecordedCall,
   BenchmarkRunPair,
+  BenchmarkSearchQuery,
   BenchmarkWebCheck,
   BenchmarkWriterCall,
 } from '@/api/types'
@@ -101,8 +102,30 @@ interface WebStep {
   citations: BenchmarkCitation[]
   searches: number | null
   error: string | null
+  /** The Exa API engine's queries and found pages; null — another engine. */
+  queries: BenchmarkSearchQuery[] | null
   /** Null when no judge was called, e.g. an option letter matched. */
   judgeCall: ModelCall | null
+}
+
+/** A stored list of Exa API queries; null when the record keeps none. */
+function queriesOf(value: unknown): BenchmarkSearchQuery[] | null {
+  if (!Array.isArray(value)) return null
+  return value
+    .map(rec)
+    .filter((q): q is Rec => q !== null)
+    .map((q) => ({
+      query: text(q, 'query'),
+      results: (Array.isArray(q.results) ? q.results : [])
+        .map(rec)
+        .filter((p): p is Rec => p !== null && Boolean(text(p, 'url')))
+        .map((p) => ({
+          url: text(p, 'url'),
+          title: text(p, 'title'),
+          published_date: text(p, 'published_date') || null,
+          text: text(p, 'text'),
+        })),
+    }))
 }
 
 function webOf(r: Rec | null): WebStep | null {
@@ -126,6 +149,7 @@ function webOf(r: Rec | null): WebStep | null {
     citations,
     searches: num(r, 'web_search_requests'),
     error: text(r, 'error') || null,
+    queries: queriesOf(r.web_search_queries),
     judgeCall: callOf(r, 'judge_', text(r, 'judge')),
   }
 }
@@ -146,6 +170,7 @@ function webFromDecision(w: BenchmarkWebCheck): WebStep {
     citations: w.citations ?? [],
     searches: w.searches,
     error: w.error,
+    queries: w.queries ?? null,
     judgeCall: null,
   }
 }

@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { outcomeLabel, outcomeTone, reasonText, stageLabel } from '../../filter'
 import CitationLinks from '../CitationLinks.vue'
+import SearchQueries from '../SearchQueries.vue'
 import { verdictLabel, verdictTone } from '../labels'
 import Exchange from './Exchange.vue'
 import type { ScreeningStep } from './writing'
@@ -61,6 +62,7 @@ const web = computed(() => props.step.web)
         <p v-if="web.searches !== null" class="text-xs text-muted-foreground">
           {{ web.searches }} {{ web.searches === 1 ? 'search' : 'searches' }}
         </p>
+        <SearchQueries v-if="web.queries?.length" :queries="web.queries" />
         <p v-if="web.error" class="text-xs break-words text-destructive">{{ web.error }}</p>
       </Exchange>
       <Exchange

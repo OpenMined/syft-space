@@ -177,7 +177,11 @@ class Instrument(Layer):
         description="The web check's judge",
     )
     web_check_engine: WebCheckEngine | None = Field(
-        default=None, description="The web check's search: plugin (Exa) or native"
+        default=None,
+        description=(
+            "The web check's search: plugin (Exa through OpenRouter), native, or "
+            "exa (the Exa API, needs EXA_API_KEY)"
+        ),
     )
     web_check_max_calls: int | None = Field(
         default=None,
@@ -213,7 +217,9 @@ class Instrument(Layer):
     web_search_engine: WebSearchEngine | None = Field(
         default=None,
         description=(
-            "auto (native when the model has it, else Exa), native, plugin (Exa)"
+            "auto (native when the model has it, else the plugin), native, "
+            "plugin (Exa through OpenRouter), exa (the Exa API called by the "
+            "benchmark for any provider; needs EXA_API_KEY)"
         ),
     )
     web_search_closed_book: bool | None = None
@@ -892,6 +898,18 @@ class ResultCall(BaseModel):
     length_retries: int = Field(
         default=0, description="How many times the budget had to be doubled"
     )
+    search_engine: str | None = Field(
+        default=None,
+        description="The search it was given: exa (through OpenRouter), exa_api "
+        "(the Exa API, called by the benchmark), native; null — none",
+    )
+    searches: int | None = Field(
+        default=None, description="Searches made; null — not reported"
+    )
+    exa_cost_usd: float | None = Field(
+        default=None,
+        description="The Exa API's share of the call's cost; null — another engine",
+    )
 
 
 class ResultPrompts(BaseModel):
@@ -1003,6 +1021,12 @@ class ResultResponse(BaseModel):
         default=None,
         description="The chunks retrieval returned; null where nothing was "
         "retrieved at all, which is not the same as none being found",
+    )
+    web_search_queries: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="The Exa API engine's queries, each with the pages found "
+        "(url, title, published_date, text); only with `prompts=true`, null "
+        "for another engine",
     )
 
 
@@ -1219,6 +1243,18 @@ class Capabilities(BaseModel):
         description="Whether calls to models outside the perimeter are allowed"
     )
     provider: ProviderInfo
+    web_search_engines: list[str] = Field(
+        default_factory=list,
+        description="The tested models' search engines this installation can run",
+    )
+    web_check_engines: list[str] = Field(
+        default_factory=list,
+        description="The web check's search engines this installation can run",
+    )
+    exa_unavailable: str | None = Field(
+        default=None,
+        description="Why the Exa API engine (exa) is not offered; null — it is",
+    )
 
 
 class ModelCatalogView(BaseModel):

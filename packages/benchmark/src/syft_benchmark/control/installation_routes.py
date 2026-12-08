@@ -15,6 +15,8 @@ from syft_benchmark.config import (
     ExternalCallBlocked,
     Settings,
     TextMetric,
+    WebCheckEngine,
+    WebSearchEngine,
     check_model_host,
     url_is_inside,
 )
@@ -40,6 +42,7 @@ from syft_benchmark.llm import openrouter as openrouter_catalogue
 from syft_benchmark.llm.catalog import ModelEntry
 from syft_benchmark.llm.client import installed_models
 from syft_benchmark.llm.providers import ProviderKind, kind_for_url
+from syft_benchmark.llm.roles import EXA_KEY_MISSING, exa_refusal
 
 router = APIRouter()
 
@@ -61,6 +64,17 @@ def capabilities(conf: Guard) -> Capabilities:
         text_metrics=[m.value for m in TextMetric],
         external_models=conf.allow_external_models,
         provider=provider_info(conf),
+        web_search_engines=[
+            e.value
+            for e in WebSearchEngine
+            if e is not WebSearchEngine.EXA or conf.exa_available()
+        ],
+        web_check_engines=[
+            e.value
+            for e in WebCheckEngine
+            if e is not WebCheckEngine.EXA or conf.exa_available()
+        ],
+        exa_unavailable=None if conf.exa_available() else EXA_KEY_MISSING,
     )
 
 
@@ -195,6 +209,7 @@ def patch_settings_doc(changes: SettingsChanges, conf: Guard) -> dict[str, Any]:
     bound only the model knows is refused here rather than when the schedule
     fires. Answers the whole document as stored afterwards.
     """
+    refuse_exa_change(conf, changes.values)
     try:
         return {"values": store.update(conf, changes.values)}
     except SettingRejected as exc:
@@ -203,6 +218,33 @@ def patch_settings_doc(changes: SettingsChanges, conf: Guard) -> dict[str, Any]:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, exc.errors(include_url=False)
         ) from exc
+
+
+def refuse_exa_change(conf: Settings, values: dict[str, Any]) -> None:
+    """422 for a change that sets a search engine to the Exa API without its key."""
+    named = {
+        k: v
+        for k, v in values.items()
+        if k in ("web_search_engine", "web_check_engine") and v is not None
+    }
+    if not named:
+        return
+    try:
+        changed = conf.model_copy(
+            update={
+                "web_search_engine": WebSearchEngine(
+                    named.get("web_search_engine", conf.web_search_engine)
+                ),
+                "web_check_engine": WebCheckEngine(
+                    named.get("web_check_engine", conf.web_check_engine)
+                ),
+            }
+        )
+    except ValueError:
+        return  # an unknown engine: store.update refuses it with the details
+    reason = exa_refusal(changed)
+    if reason is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
 
 
 # Secrets go in and never come out: only whether one exists, and since when.

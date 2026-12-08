@@ -839,7 +839,10 @@ def _record_cost(
 
     ``total_usd`` is the sum of ``by_role``: the calls made for the writer,
     the web check, the tested models and the judges; ``usd_calls`` is every
-    priced call, untagged ones included.
+    priced call, untagged ones included. ``exa_usd``, only where the Exa API
+    engine searched, is what its searches cost, already inside both
+    (``exa_by_role`` per role); the key spend (``usd``) is OpenRouter's and
+    does not hold it.
     """
     usd = (
         round(max(0.0, after - before), 6)
@@ -855,6 +858,12 @@ def _record_cost(
         "total_usd": round(sum(meter.by_role.values()), 6),
         "by_role": by_role,
     }
+    # Recorded only where the Exa API engine searched.
+    if meter.exa_usd > 0:
+        cost["exa_usd"] = round(meter.exa_usd, 6)
+        cost["exa_by_role"] = {
+            role: round(v, 6) for role, v in meter.exa_by_role.items()
+        }
     try:
         with session_scope(settings) as session:
             job = session.get(Job, job_id)

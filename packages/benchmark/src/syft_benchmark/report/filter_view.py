@@ -23,6 +23,7 @@ from syft_benchmark.generation import decisions
 from syft_benchmark.generation.web_check import CONTROL_NOTE, exclusion
 from syft_benchmark.question_order import pair_key
 from syft_benchmark.report.job_params import iso
+from syft_benchmark.report.search_pages import QUERIES_KEY, queries_of
 
 MAX_PAGE = 200
 
@@ -256,6 +257,10 @@ def _web(record: Any) -> dict[str, Any] | None:
         ],
         "searches": requests if isinstance(requests, int) else None,
         "engine": str(record.get("search") or ""),
+        # The Exa API engine only: every query and the pages it found.
+        "queries": queries_of(record.get(QUERIES_KEY))
+        if QUERIES_KEY in record
+        else None,
         "searched": (bool(record["web_search"]) if "web_search" in record else None),
         "search_unused": bool(record.get("web_search_unused")),
         "error": str(record["error"]) if record.get("error") else None,

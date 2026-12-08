@@ -84,6 +84,11 @@ services:
       - BENCH_CONTROL_HOST=0.0.0.0
       - BENCH_CONTROL_PORT=8200
 
+      # The Exa API key for the "exa" search engine, from .env or the shell
+      # (BENCH_EXA_API_KEY, else EXA_API_KEY). Empty: the engine is not offered.
+      # Its host, api.exa.ai, must be in BENCH_EXTERNAL_HOSTS.
+      - BENCH_EXA_API_KEY=${BENCH_EXA_API_KEY:-${EXA_API_KEY:-}}
+
       # The schedule is stored and fired in UTC. The container's clock agrees
       # with it, so that the same schedule does not fire at two different hours
       # on two different hosts.

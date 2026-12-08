@@ -60,6 +60,13 @@
 
     <template #advanced>
       <SettingRow
+        label="Web check search engine"
+        tip="Exa via OpenRouter works with OpenRouter models. Exa API (direct) is called by the benchmark, works with any model and keeps every query and page found."
+        for-id="bm-check-engine"
+      >
+        <ChoiceSelect id="bm-check-engine" v-model="form.webCheckEngine" :choices="engines" />
+      </SettingRow>
+      <SettingRow
         label="When you return a question by hand"
         tip="Whether the web check may remove it again."
         for-id="bm-manual-priority"
@@ -83,13 +90,19 @@ import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
 import SetupStep from './SetupStep.vue'
 import { asString } from './models'
-import { MANUAL_PRIORITIES, type SetupForm } from './setupForm'
+import { computed } from 'vue'
+import type { BenchmarkCapabilities } from '@/api/types'
+import { MANUAL_PRIORITIES, WEB_CHECK_ENGINES, engineChoices, type SetupForm } from './setupForm'
 
-defineProps<{
+const props = defineProps<{
   connectionId: string
   /** Placeholder of an empty judge picker: Judge 1 stands in. */
   judgeOneLabel: string
+  /** What the benchmark offers: the Exa API engine only with its key. */
+  capabilities?: BenchmarkCapabilities | null
 }>()
 
 const form = defineModel<SetupForm>('form', { required: true })
+
+const engines = computed(() => engineChoices(WEB_CHECK_ENGINES, props.capabilities))
 </script>

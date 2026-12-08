@@ -742,6 +742,24 @@ export interface BenchmarkModel {
 
 export type BenchmarkWebSearch = 'native' | 'plugin' | 'none'
 
+/** One page an Exa API search found. */
+export interface BenchmarkSearchPage {
+  url: string
+  title?: string | null
+  published_date?: string | null
+  /** The page text the model was shown; may be cut in lists. */
+  text?: string | null
+}
+
+/** One query the Exa API engine ran for an answer, with the pages it found. */
+export interface BenchmarkSearchQuery {
+  query: string
+  results: BenchmarkSearchPage[]
+}
+
+/** The search an answer was given: Exa through OpenRouter, the Exa API, or the provider's own. */
+export type BenchmarkSearchEngine = 'exa' | 'exa_api' | 'native'
+
 /** A page the model cited for an answer it searched the web for. */
 export interface BenchmarkCitation {
   url: string
@@ -765,6 +783,11 @@ export interface BenchmarkCapabilities {
   subject_models?: string[]
   judge_models?: string[]
   external_models?: boolean
+  /** Search engines the tested models can use here; `exa` only with an Exa key. */
+  web_search_engines?: string[]
+  web_check_engines?: string[]
+  /** Why the Exa API engine is not offered; null when it is. */
+  exa_unavailable?: string | null
 }
 
 export interface BenchmarkConnection {
@@ -1048,6 +1071,12 @@ export interface BenchmarkCall {
   /** The token budget the call ended on, after any doubling. */
   max_tokens: number | null
   length_retries: number
+  /** The search it was given; null — none. */
+  search_engine?: BenchmarkSearchEngine | null
+  /** Searches made; null — not reported. */
+  searches?: number | null
+  /** The Exa API's share of the call's cost, USD; null — another engine. */
+  exa_cost_usd?: number | null
 }
 
 /**
@@ -1101,6 +1130,8 @@ export interface BenchmarkResult {
   /** Asked to search the web and cited nothing. */
   web_search_unused?: boolean | null
   behavior?: BenchmarkBehavior | null
+  /** Only with `prompts`: the Exa API engine's queries and found pages; null — another engine. */
+  web_search_queries?: BenchmarkSearchQuery[] | null
 }
 
 export interface BenchmarkResultPage {
@@ -1326,6 +1357,8 @@ export interface BenchmarkRunCost {
   /** Sum of `by_role`; optional. */
   total_usd?: number | null
   by_role?: BenchmarkCostByRole | null
+  /** Exa API searches, already inside `by_role` and the total; optional. */
+  exa_usd?: number | null
 }
 
 /** Per-call cost of one job by role, in USD. */
@@ -1376,6 +1409,8 @@ export interface BenchmarkWebCheck {
   citations: BenchmarkCitation[]
   searches: number | null
   error: string | null
+  /** The Exa API engine's queries and found pages; null — another engine. */
+  queries?: BenchmarkSearchQuery[] | null
 }
 
 /** One filter decision a job made, on a question it wrote or an earlier one. */
@@ -1494,10 +1529,14 @@ export interface BenchmarkArmDetail {
   web_search_unused?: boolean | null
   /** One sentence on why it shows no search; null where it searched. */
   web_search_unused_reason?: string | null
-  /** The search it was given: OpenRouter's Exa or the provider's own; null — none. */
-  search_engine?: 'exa' | 'native' | null
+  /** The search it was given: Exa via OpenRouter, the Exa API, or the provider's own; null — none. */
+  search_engine?: BenchmarkSearchEngine | null
   /** A citation is the question's own article; null — the article's address is unknown. */
   cites_article?: boolean | null
+  /** Exa API only: a page its search found is the question's own article; null — another engine. */
+  found_article?: boolean | null
+  /** Exa API only: every query and the pages found, text cut; null — another engine. */
+  search_queries?: BenchmarkSearchQuery[] | null
   /** A citation is on a reprint of the publisher or its social account. */
   cites_mirror?: boolean | null
   /** Its search left out the run's excluded domains; null — none were set. */

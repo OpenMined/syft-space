@@ -7,6 +7,7 @@ import type {
   BenchmarkPrompts,
   BenchmarkRepeats,
   BenchmarkResult,
+  BenchmarkSearchQuery,
 } from '@/api/types'
 
 /** The judge name the benchmark records on a verdict set by hand. */
@@ -59,6 +60,8 @@ export interface ArmAudit {
   call: BenchmarkCall | null
   citations: BenchmarkCitation[]
   webSearchUnused: boolean
+  /** The Exa API engine's queries and found pages; null — another engine, or not kept. */
+  searchQueries: BenchmarkSearchQuery[] | null
   retrieval: Retrieval | null
   blocks: BlockAudit[]
   /** The direct row every figure counts, as the benchmark marks it (`counted`). */
@@ -130,6 +133,7 @@ function armOf(arm: string, rows: BenchmarkResult[], panel: string[]): ArmAudit 
     call: first.call ?? null,
     citations: first.citations ?? [],
     webSearchUnused: !!first.web_search_unused,
+    searchQueries: first.web_search_queries ?? null,
     retrieval: searched
       ? {
           hit: searched.retrieval_hit ?? null,

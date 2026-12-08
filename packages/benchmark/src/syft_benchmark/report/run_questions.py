@@ -38,6 +38,7 @@ from syft_benchmark.report.counted import (
 )
 from syft_benchmark.report.job_params import SETTINGS_SNAPSHOT
 from syft_benchmark.report.run_view import ALONE, ARM_OF, GROUPS, WITH
+from syft_benchmark.report.search_pages import finds_article, queries_in, queries_of
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.result_views import behavior_of
 
@@ -278,6 +279,10 @@ def _repeats(extra: Any) -> dict[str, Any] | None:
     }
 
 
+# A found page's text in the questions list; the result's detail has it whole.
+QUERY_TEXT_CHARS = 1000
+
+
 def _arm(
     rows: list[tuple[Result, Run]],
     arm: str,
@@ -328,11 +333,22 @@ def _arm(
         "repeats": _repeats(block_extra(EvalBlock.MONTE_CARLO.value)),
         # Web search evidence of the counted answer; empty where it did not search.
         "citations": citations,
-        # Which search the answer was given: "exa", "native" or None.
+        # Which search the answer was given: "exa" (through OpenRouter),
+        # "exa_api" (the Exa API, called by the benchmark), "native" or None.
         "search_engine": search_engine_of(audit),
         # One of the citations is the question's own article; None — the
         # article's address is not known.
         "cites_article": cites_article(citations, article_url),
+        # The Exa API engine only: a page its search found is the article,
+        # cited or not; None — another engine, or the address is unknown.
+        "found_article": finds_article(queries_in(audit), article_url),
+        # The Exa API engine only: every query and the pages it found, each
+        # page's text cut; None — another engine.
+        "search_queries": (
+            queries_of(found, QUERY_TEXT_CHARS)
+            if (found := queries_in(audit)) is not None
+            else None
+        ),
         # One of the citations is on a reprint of the publisher
         # (``web_check_mirror_domains``).
         "cites_mirror": any(c.get("mirror") for c in citations),

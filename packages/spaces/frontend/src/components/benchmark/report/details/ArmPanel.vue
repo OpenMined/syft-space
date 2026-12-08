@@ -3,7 +3,8 @@
 import { computed } from 'vue'
 import Hint from '../../Hint.vue'
 import CitationLinks from '../CitationLinks.vue'
-import { SEARCH_UNUSED_TIP } from '../labels'
+import SearchQueries from '../SearchQueries.vue'
+import { SEARCH_UNUSED_TIP, searchEngineLabel } from '../labels'
 import CheckBlock from './CheckBlock.vue'
 import Exchange from './Exchange.vue'
 import RetrievedChunks from './RetrievedChunks.vue'
@@ -28,6 +29,10 @@ const callFacts = computed(() => {
   if (call.max_tokens) out.push(`max ${call.max_tokens} tokens`)
   if (call.length_retries)
     out.push(`${call.length_retries} ${call.length_retries === 1 ? 'retry' : 'retries'}`)
+  if (call.search_engine) out.push(searchEngineLabel(call.search_engine, props.model))
+  if (typeof call.searches === 'number')
+    out.push(`${call.searches} ${call.searches === 1 ? 'search' : 'searches'}`)
+  if (typeof call.exa_cost_usd === 'number') out.push(`Exa $${call.exa_cost_usd.toFixed(4)}`)
   return out
 })
 
@@ -81,6 +86,7 @@ const strayContext = computed(() => {
         :citations="arm.citations"
         data-testid="citations"
       />
+      <SearchQueries v-if="arm.searchQueries?.length" :queries="arm.searchQueries" />
     </Exchange>
 
     <RetrievedChunks v-if="arm.retrieval" :retrieval="arm.retrieval" />
