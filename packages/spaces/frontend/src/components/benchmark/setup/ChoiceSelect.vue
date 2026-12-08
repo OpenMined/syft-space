@@ -4,7 +4,12 @@
       <SelectValue />
     </SelectTrigger>
     <SelectContent>
-      <SelectItem v-for="choice in choices" :key="choice.value" :value="toItem(choice.value)">
+      <SelectItem
+        v-for="choice in choices"
+        :key="choice.value"
+        :value="toItem(choice.value)"
+        :disabled="choice.disabled"
+      >
         {{ choice.label }}
       </SelectItem>
     </SelectContent>

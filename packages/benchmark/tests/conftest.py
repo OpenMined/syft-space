@@ -178,11 +178,12 @@ def _fresh_step_downs(monkeypatch: pytest.MonkeyPatch) -> None:
     private and have no public reset; left alone, what one test taught them
     would change the requests of every later test.
     """
-    from syft_benchmark.llm import tuning, web_search
+    from syft_benchmark.llm import exa, tuning, web_search
 
     monkeypatch.setattr(tuning, "_EFFORT_STEPPED", {})
     monkeypatch.setattr(tuning, "_NO_TEMPERATURE", set())
     monkeypatch.setattr(web_search, "_STEPPED_DOWN", {})
+    exa.reset_refused()
 
 
 @pytest.fixture(autouse=True)

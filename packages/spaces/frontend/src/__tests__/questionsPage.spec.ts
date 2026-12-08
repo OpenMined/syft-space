@@ -372,6 +372,46 @@ describe('QuestionsPage', () => {
     expect(withData.find('[data-testid="cites-article"]').exists()).toBe(false)
   })
 
+  it('shows an Exa API answer with its queries and a found copy of its article', async () => {
+    const report = fakeReport()
+    report.loadQuestion.mockImplementation(async (_job: string, qaId: string) => {
+      const base = questionDetail(qaId)
+      return {
+        ...base,
+        arms: {
+          alone: {
+            ...base.arms.alone!,
+            search_engine: 'exa_api',
+            searches: 1,
+            cites_article: false,
+            found_article: true,
+            search_queries: [
+              {
+                query: 'story one',
+                results: [{ url: 'https://example.com/story-1', title: 'Story one', text: 'Body' }],
+              },
+            ],
+          },
+          with: base.arms.with,
+        },
+      }
+    })
+    const { wrapper } = await mountPage(report)
+    await wrapper.get('[data-testid="question-row"] button').trigger('click')
+    await flushPromises()
+
+    const alone = wrapper.get('[data-testid="answer-closed"]')
+    expect(alone.get('[data-testid="search-engine"]').text()).toBe('Exa API search')
+    expect(alone.get('[data-testid="search-count"]').text()).toBe('1 search')
+    expect(alone.get('[data-testid="found-article"]').text()).toBe('Found this article')
+    expect(alone.find('[data-testid="cites-article"]').exists()).toBe(false)
+    expect(alone.get('[data-testid="search-queries"]').text()).toContain('1 query · 1 page found')
+    expect(alone.get('[data-testid="search-query"]').text()).toContain('“story one”')
+    expect(alone.get('[data-testid="search-page"] a').attributes('href')).toBe(
+      'https://example.com/story-1',
+    )
+  })
+
   it('flags an answer and a citation on a reprint of the publisher', async () => {
     const report = fakeReport()
     report.loadQuestion.mockImplementation(async (_job: string, qaId: string) => {

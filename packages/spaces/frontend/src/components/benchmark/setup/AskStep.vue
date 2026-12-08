@@ -158,16 +158,13 @@
       </SettingRow>
       <SettingRow
         label="Search engine"
-        help="The OpenRouter plugin (Exa) searches the same way for every model and leaves out the domains below. Auto uses built-in search where the model has it."
+        help="Exa searches the same way for every model and leaves out the domains below. Auto uses built-in search where the model has it."
+        tip="Exa via OpenRouter works with OpenRouter models. Exa API (direct) is called by the benchmark, works with any model, local ones included, and keeps every query and page found. Its cost counts in the run’s total and cost cap."
         for-id="bm-web-engine"
       >
-        <ChoiceSelect id="bm-web-engine" v-model="form.webEngine" :choices="WEB_ENGINES" />
+        <ChoiceSelect id="bm-web-engine" v-model="form.webEngine" :choices="engines" />
       </SettingRow>
-      <SettingRow
-        label="Results per search"
-        help="For the OpenRouter plugin only."
-        for-id="bm-web-results"
-      >
+      <SettingRow label="Results per search" help="For Exa search only." for-id="bm-web-results">
         <NumberInput id="bm-web-results" v-model="form.webMaxResults" :min="1" :max="20" />
       </SettingRow>
       <SettingRow
@@ -182,9 +179,22 @@
           class="w-70"
         />
       </SettingRow>
+      <SettingRow
+        label="Sites that reprint your articles"
+        help="Also left out of search. A question the web check answers only from these sites stays in the set; the report marks answers that cite them."
+        tip="Copies of the publisher’s text on other sites, its social accounts included, e.g. linkedin.com/company/name."
+        for-id="bm-web-mirrors"
+      >
+        <Input
+          id="bm-web-mirrors"
+          v-model="form.webMirrorDomains"
+          placeholder="reprint-site.com"
+          class="w-70"
+        />
+      </SettingRow>
       <Hint
         v-if="exclusionGaps.length"
-        text="Their built-in search ignores excluded domains. Choose the OpenRouter plugin as the search engine to apply them to every model."
+        text="Their built-in search ignores excluded domains. Choose an Exa search engine to apply them to every model."
       >
         <span class="text-xs text-amber-800 dark:text-amber-300" data-testid="exclusion-gap-note">
           May search excluded domains: {{ exclusionGaps.join(', ') }}
@@ -208,15 +218,26 @@ import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
 import SetupStep from './SetupStep.vue'
 import { asList } from './models'
-import { WEB_ENGINES, WEB_SEARCHES_MAX, exclusionGapsOf, type SetupForm } from './setupForm'
+import type { BenchmarkCapabilities } from '@/api/types'
+import {
+  WEB_ENGINES,
+  WEB_SEARCHES_MAX,
+  engineChoices,
+  exclusionGapsOf,
+  type SetupForm,
+} from './setupForm'
 
-defineProps<{
+const props = defineProps<{
   connectionId: string
   /** Names of tested models whose Monte Carlo block is skipped. */
   skippedNames: string[]
+  /** What the benchmark offers: the Exa API engine only with its key. */
+  capabilities?: BenchmarkCapabilities | null
 }>()
 
 const form = defineModel<SetupForm>('form', { required: true })
+
+const engines = computed(() => engineChoices(WEB_ENGINES, props.capabilities))
 
 const exclusionGaps = computed(() => exclusionGapsOf(form.value))
 </script>

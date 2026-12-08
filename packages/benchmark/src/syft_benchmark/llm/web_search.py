@@ -1,5 +1,8 @@
 """Web search on a chat call: how it is requested from OpenRouter, how a refused
-request steps down, and how an answer's search is read back for the audit."""
+request steps down, and how an answer's search is read back for the audit.
+
+The engine "exa" (the Exa API called by the benchmark itself) lives in
+``llm/exa.py``; its answers are read back here like the others."""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from urllib.parse import urlsplit
 from syft_benchmark.config import Settings
 from syft_benchmark.llm import catalog
 from syft_benchmark.llm.errors import LLMFatalError
+from syft_benchmark.llm.exa import EXA_API
 from syft_benchmark.llm.providers import ProviderKind, kind_for_url
 
 # OpenRouter's web search server tool. It replaces the deprecated ``web``
@@ -31,6 +35,11 @@ SEARCH_KEYS = (
     "web_search_exclusion",
     "web_search_max_calls",
     "web_search_over_cap",
+    # Engine "exa" only: every query with the pages found, and what Exa charged.
+    "web_search_queries",
+    "exa_cost_usd",
+    # Asked for "exa", searched with OpenRouter's Exa plugin: why.
+    "web_search_fallback",
 )
 
 # The native searches that honour excluded domains, with the most domains each
@@ -170,6 +179,19 @@ def step_down(wire: str, engine: str, steps: list[SearchStep]) -> None:
         _STEPPED_DOWN[key] = max(_STEPPED_DOWN.get(key, 0), skipped)
 
 
+def steps_skipped(wire: str, engine: str) -> int:
+    """How many search steps this model's refusals have already cost."""
+    with _STEPPED_LOCK:
+        return _STEPPED_DOWN.get((wire, engine), 0)
+
+
+def remember_skipped(wire: str, engine: str, skipped: int) -> None:
+    """Remember that this model is to start ``skipped`` steps down."""
+    key = (wire, engine)
+    with _STEPPED_LOCK:
+        _STEPPED_DOWN[key] = max(_STEPPED_DOWN.get(key, 0), skipped)
+
+
 def apply_search(
     body: dict[str, Any],
     step: SearchStep,
@@ -273,6 +295,15 @@ def unused_reason(call: dict[str, Any], answer: str = "") -> str:
     if leaked_call(answer):
         return "The model wrote its search call as text, so the search never ran."
     via, forced = call.get("web_search_via"), call.get("web_search_forced")
+    if call.get("web_search") == EXA_API:
+        if via == "function" and not forced:
+            return (
+                "Search was offered but not forced, and the model chose not to "
+                "search."
+            )
+        if call.get("web_search_requests"):
+            return "The web search ran but found no source the answer could cite."
+        return "Search was offered, but the model made no valid search call."
     # Stored calls that offered the tool without forcing it.
     if via == "tool" and not forced:
         return "Search was offered but not forced, and the model chose not to search."
@@ -300,11 +331,14 @@ def search_trail(usage: dict[str, Any] | None, answer: str = "") -> dict[str, An
 def search_engine_of(audit: dict[str, Any]) -> str | None:
     """Which search an answer was given, from its audit record.
 
-    "exa" — OpenRouter's Exa; "native" — the provider's own search; None —
-    no search was offered, or the record does not say.
+    "exa" — OpenRouter's Exa; "exa_api" — the Exa API called by the benchmark
+    (engine "exa"); "native" — the provider's own search; None — no search was
+    offered, or the record does not say.
     """
     call = audit.get("call")
     engine = call.get("web_search") if isinstance(call, dict) else None
+    if engine == EXA_API:
+        return "exa_api"
     if engine == EXA:
         return "exa"
     if engine == "native":
@@ -328,6 +362,25 @@ def search_over_cap_of(audit: dict[str, Any]) -> bool | None:
     if over is True:
         return True
     return False if over is False and search_count_of(audit) is not None else None
+
+
+def search_queries_of(audit: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The queries an answer's searches made, each with the pages found
+    ({query, results: [{url, title, published_date, text}]}); None — the
+    search was not the Exa API, or it did not search."""
+    call = audit.get("call")
+    found = call.get("web_search_queries") if isinstance(call, dict) else None
+    return list(found) if isinstance(found, list) else None
+
+
+def exa_cost_of(audit: dict[str, Any]) -> float | None:
+    """What the Exa API charged for an answer's searches, USD; None — not
+    the Exa API, or Exa did not say."""
+    call = audit.get("call")
+    usd = call.get("exa_cost_usd") if isinstance(call, dict) else None
+    if isinstance(usd, bool) or not isinstance(usd, int | float):
+        return None
+    return float(usd)
 
 
 def search_exclusion_of(audit: dict[str, Any]) -> bool | None:

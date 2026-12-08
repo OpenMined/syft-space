@@ -13,6 +13,7 @@ from loguru import logger
 
 from syft_benchmark.config import JudgePolicy, Settings, check_model_host
 from syft_benchmark.llm import catalog
+from syft_benchmark.llm.exa import EXA_API
 from syft_benchmark.llm.providers import ProviderKind, kind_for_url
 
 
@@ -96,6 +97,31 @@ def company_of(model: str) -> str:
     return COMPANY_ALIASES.get(vendor, vendor)
 
 
+# Why the Exa API engine cannot be chosen; the form shows it, and a launch or a
+# save that asks for it is refused with it.
+EXA_KEY_MISSING = "EXA_API_KEY is not set"
+
+
+def exa_engines(settings: Settings) -> list[str]:
+    """The engine settings that name the Exa API (engine "exa")."""
+    return [
+        name
+        for name in ("web_search_engine", "web_check_engine")
+        if str(getattr(settings, name)) == EXA_API
+    ]
+
+
+def exa_refusal(settings: Settings) -> str | None:
+    """Why these settings may not be saved or launched, or None.
+
+    Only when a search engine is the Exa API and its key is not set.
+    """
+    asked = exa_engines(settings)
+    if not asked or settings.exa_available():
+        return None
+    return f"{' and '.join(asked)} is exa, but {EXA_KEY_MISSING}"
+
+
 # The roles that may search the web, and the toggle each one reads. The web
 # check model always searches.
 WEB_SEARCH_TOGGLES: dict[str, str | None] = {
@@ -116,10 +142,13 @@ def web_search_for(settings: Settings, role: str, model: str) -> tuple[bool, str
         model: The model making the call
 
     Returns:
-        (enabled, engine): engine is "native" or "plugin" (Exa), "" when off. "auto"
-        takes native when the catalogue says the model has it; "native" asked of
-        a model without it falls back to Exa, so the model still searches.
-        A model the catalogue cannot search with (local) never searches.
+        (enabled, engine): engine is "exa" (the Exa API, called by the
+        benchmark), "plugin" (Exa through OpenRouter) or "native", "" when off.
+        "exa" goes to any model, a local one included: the benchmark runs the
+        search itself. Otherwise a model the catalogue cannot search with
+        (local) never searches; "auto" takes native when the catalogue says the
+        model has it; "native" asked of a model without it falls back to the
+        plugin, so the model still searches.
         The web check ("filter") takes ``web_check_engine``.
 
     Raises:
@@ -128,13 +157,15 @@ def web_search_for(settings: Settings, role: str, model: str) -> tuple[bool, str
     toggle = WEB_SEARCH_TOGGLES[role]
     if toggle is not None and not getattr(settings, toggle):
         return False, ""
-    capability = catalog.load(settings).web_search_of(model)
-    if capability == "none":
-        return False, ""
     # The web check names its own search: it must not follow the tested models'.
     wanted = str(
         settings.web_check_engine if role == "filter" else settings.web_search_engine
     )
+    if wanted == EXA_API:
+        return True, EXA_API
+    capability = catalog.load(settings).web_search_of(model)
+    if capability == "none":
+        return False, ""
     if wanted == "plugin" or capability != "native":
         return True, "plugin"
     return True, "native"
@@ -181,6 +212,9 @@ def check_perimeter(settings: Settings) -> None:
     """
     for provider in configured_providers(settings):
         check_model_host(provider.url, settings)
+    # The Exa API engine calls out from the benchmark itself.
+    if exa_engines(settings):
+        check_model_host(f"{settings.exa_url.rstrip('/')}/search", settings)
 
 
 def generator_provider(settings: Settings) -> Provider:

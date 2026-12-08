@@ -31,6 +31,7 @@ from syft_benchmark.config import (
 from syft_benchmark.db import QaPair
 from syft_benchmark.generation.language import detect_language
 from syft_benchmark.llm import LLMError, LLMFatalError, Provider, chat, cost, roles
+from syft_benchmark.llm.exa import EXA_API
 from syft_benchmark.llm.web_search import search_unused, supports_web_search
 from syft_benchmark.runs.judge import (
     Grade,
@@ -165,10 +166,13 @@ def search_for(conf: Settings, provider: Provider) -> tuple[bool, str]:
     """Whether the web check model searches, and with which engine
     (``web_check_engine``).
 
-    The role is always on; the model's provider decides whether it can.
+    The role is always on; the model's provider decides whether it can,
+    except with the Exa API, which the benchmark calls for any provider.
     """
     enabled, engine = roles.web_search_for(conf, "filter", provider.model)
-    if not enabled or not supports_web_search(provider.url):
+    if not enabled:
+        return False, ""
+    if engine != EXA_API and not supports_web_search(provider.url):
         return False, ""
     return True, str(engine or "")
 
@@ -422,6 +426,10 @@ def check_pair(
         "web_search_forced",
         "web_search_requests",
         "web_search_exclusion",
+        # The Exa API engine: every query with the pages it found, and its cost.
+        "web_search_queries",
+        "exa_cost_usd",
+        "web_search_fallback",
     ):
         if key in usage:
             record[key] = usage[key]

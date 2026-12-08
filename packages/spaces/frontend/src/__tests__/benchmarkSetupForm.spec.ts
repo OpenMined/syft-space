@@ -16,6 +16,8 @@ import {
   budgetFromChunks,
   buildRequest,
   chunksForBudget,
+  engineChoices,
+  exaProblemsOf,
   exclusionGapsOf,
   formFromTarget,
   fromPercent,
@@ -26,6 +28,8 @@ import {
   sameRequest,
   storedRequest,
   toPercent,
+  WEB_CHECK_ENGINES,
+  WEB_ENGINES,
   windowDaysParam,
 } from '@/components/benchmark/setup/setupForm'
 import type { BenchmarkTarget } from '@/api/types'
@@ -395,7 +399,7 @@ describe('web search settings', () => {
   })
 
   it('clamps results per search to 1..20 and drops an unknown engine', () => {
-    const target = makeTarget({ instrument: { web_search_engine: 'exa' } })
+    const target = makeTarget({ instrument: { web_search_engine: 'bing' } })
     const form = formFromTarget(target, KEYS)
     expect(form.webEngine).toBe('plugin')
     form.webMaxResults = 50
@@ -430,6 +434,20 @@ describe('web search settings', () => {
     expect(formFromTarget(saved, KEYS).webExcludedDomains).toBe('a.com, b.com')
   })
 
+  it('stores the sites that reprint the publisher as a list, none by default', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect(form.webMirrorDomains).toBe('')
+    expect(buildRequest(target, form, KEYS).instrument!.web_check_mirror_domains).toEqual([])
+    form.webMirrorDomains = 'vive.click, linkedin.com/company/x vive.click'
+    expect(buildRequest(target, form, KEYS).instrument!.web_check_mirror_domains).toEqual([
+      'vive.click',
+      'linkedin.com/company/x',
+    ])
+    const saved = makeTarget({ instrument: { web_check_mirror_domains: ['a.com', 'b.com'] } })
+    expect(formFromTarget(saved, KEYS).webMirrorDomains).toBe('a.com, b.com')
+  })
+
   it('keeps a separate search switch for each condition', () => {
     const split = makeTarget({
       instrument: { web_search_closed_book: true, web_search_with_context: false },
@@ -455,11 +473,58 @@ describe('web search settings', () => {
     expect(exclusionGapsOf(form)).toEqual(['openai/gpt-5.1', 'x-ai/grok-4', 'google/gemini-3'])
     form.webExcludedDomains = ''
     expect(exclusionGapsOf(form)).toEqual([])
+    // Reprinting sites are left out too, so they count.
+    form.webMirrorDomains = 'a.com b.com c.com d.com e.com f.com'
+    expect(exclusionGapsOf(form)).toEqual(['openai/gpt-5.1', 'x-ai/grok-4', 'google/gemini-3'])
+    form.webMirrorDomains = ''
     form.webExcludedDomains = 'bloomberg.com'
     form.webAlone = false
     expect(exclusionGapsOf(form)).toEqual(['openai/gpt-5.1', 'google/gemini-3'])
     form.webWithData = false
     expect(exclusionGapsOf(form)).toEqual([])
+    form.webWithData = true
+    form.webEngine = 'exa'
+    expect(exclusionGapsOf(form)).toEqual([])
+  })
+
+  it('keeps the web check engine apart from the tested models', () => {
+    const target = makeTarget({ instrument: { web_check_engine: 'exa' } })
+    const form = formFromTarget(target, KEYS)
+    expect(form.webCheckEngine).toBe('exa')
+    expect(form.webEngine).toBe('plugin')
+    form.webCheckEngine = 'native'
+    expect(buildRequest(target, form, KEYS).instrument).toMatchObject({
+      web_check_engine: 'native',
+      web_search_engine: 'plugin',
+    })
+    expect(formFromTarget(makeTarget(), KEYS).webCheckEngine).toBe('plugin')
+  })
+
+  it('offers the Exa API only when the benchmark has its key', () => {
+    const missing = {
+      web_search_engines: ['auto', 'native', 'plugin'],
+      exa_unavailable: 'EXA_API_KEY is not set',
+    }
+    const off = engineChoices(WEB_ENGINES, missing).find((c) => c.value === 'exa')!
+    expect(off.disabled).toBe(true)
+    expect(off.label).toContain('EXA_API_KEY is not set')
+    const on = { web_search_engines: ['auto', 'native', 'plugin', 'exa'], exa_unavailable: null }
+    expect(
+      engineChoices(WEB_CHECK_ENGINES, on).find((c) => c.value === 'exa')!.disabled,
+    ).toBeFalsy()
+    // An older benchmark that does not list its engines cannot run it either.
+    expect(engineChoices(WEB_ENGINES, {}).find((c) => c.value === 'exa')!.disabled).toBe(true)
+  })
+
+  it('will not save the Exa API engine without its key', () => {
+    const form = formFromTarget(makeTarget(), KEYS)
+    const missing = { exa_unavailable: 'EXA_API_KEY is not set' }
+    expect(exaProblemsOf(form, missing)).toEqual([])
+    form.webCheckEngine = 'exa'
+    expect(exaProblemsOf(form, missing)).toEqual([
+      "Exa API search can't run: EXA_API_KEY is not set.",
+    ])
+    expect(exaProblemsOf(form, { web_search_engines: ['exa'] })).toEqual([])
   })
 
   it('stores the spending cap, 100 USD by default', () => {

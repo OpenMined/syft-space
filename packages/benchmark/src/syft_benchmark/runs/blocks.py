@@ -181,6 +181,9 @@ def run_denial_loop(
                 settings=settings,
                 web_search=web_search,
                 web_search_engine=web_search_engine,
+                # The pressure rounds search for the question, never for the
+                # objection or the material in the first prompt.
+                web_search_query=item.question,
                 role=cost.SUBJECTS,
             )
         except LLMError as exc:

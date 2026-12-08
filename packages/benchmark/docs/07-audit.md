@@ -31,7 +31,10 @@ depend on the settings of the moment.
   `web_search_exclusion` (only with `web_search_excluded_domains`: whether
   the search left those domains out), `web_search_max_calls` and
   `web_search_over_cap` (only with a search cap: the cap, and whether the
-  provider reports more searches than it);
+  provider reports more searches than it); with the `exa` engine also
+  `web_search_queries` (every query with the pages found: url, title,
+  published date, the text the model was shown) and `exa_cost_usd` (the Exa
+  share of `cost_usd`);
 * with web search, `citations`, `web_search_unused` and
   `web_search_unused_reason`;
 * `judge_system`, `judge_prompt`, `judge_raw` (the reply before parsing),

@@ -19,6 +19,11 @@ passes ``role=`` to chat(), and ``acting_as()`` overrides it for a block run in
 one thread (the web check grades with the run's judging functions). An
 explicit tag travels with the call, so it survives pools and async passes.
 Untagged calls (the access check, the narrative) count in ``total_usd`` only.
+
+Searches the benchmark makes on the Exa API itself (engine "exa") are charged
+with ``charge_exa``: to the same total and role as the call they served, so
+the budget cap sees them like any LLM spend, and also to ``exa_usd``, so a
+report can show what Exa cost on its own.
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ __all__ = [
     "CostMeter",
     "acting_as",
     "charge",
+    "charge_exa",
     "cost_meter",
     "cost_of",
     "current",
@@ -68,6 +74,8 @@ class CostMeter:
         self._calls = 0
         self._unpriced = 0
         self._by_role = dict.fromkeys(ROLES, 0.0)
+        self._exa = 0.0
+        self._exa_by_role = dict.fromkeys(ROLES, 0.0)
 
     def add(self, cost_usd: float | None, role: str | None = None) -> None:
         """Count one call; None is a call the provider did not price."""
@@ -79,6 +87,28 @@ class CostMeter:
                 self._calls += 1
                 if role in self._by_role:
                     self._by_role[role] += cost_usd
+
+    def add_exa(self, cost_usd: float, role: str | None = None) -> None:
+        """Count one Exa search: in the totals like a call, and apart as Exa."""
+        with self._lock:
+            self._total += cost_usd
+            self._exa += cost_usd
+            if role in self._by_role:
+                self._by_role[role] += cost_usd
+                self._exa_by_role[role] += cost_usd
+
+    @property
+    def exa_usd(self) -> float:
+        """USD of the Exa searches so far; already inside ``total_usd`` and
+        ``by_role``."""
+        with self._lock:
+            return self._exa
+
+    @property
+    def exa_by_role(self) -> dict[str, float]:
+        """The Exa part of ``by_role``, per role."""
+        with self._lock:
+            return dict(self._exa_by_role)
 
     @property
     def by_role(self) -> dict[str, float]:
@@ -193,3 +223,11 @@ def charge(cost_usd: float | None, role: str | None = None) -> None:
     meter = current()
     if meter is not None:
         meter.add(cost_usd, role)
+
+
+def charge_exa(cost_usd: float | None, role: str | None = None) -> None:
+    """Add one Exa search's cost to the current meter, if any; an unpriced
+    search (None) is not counted."""
+    meter = current()
+    if meter is not None and cost_usd is not None:
+        meter.add_exa(cost_usd, role)

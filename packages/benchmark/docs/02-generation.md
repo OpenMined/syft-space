@@ -496,7 +496,8 @@ behaviour (`control.py`):
 On when `filter_model` is set. Each pair that passed the archive check is put
 to that model as a bare question (no passage), with web search where its
 provider supports it, otherwise from its own training. The search is
-`web_check_engine` (Exa by default, whatever the tested models use), up to
+`web_check_engine` (Exa by default, whatever the tested models use; with
+`exa` any provider searches, a local one included), up to
 `web_check_max_calls` searches; the prompt asks to search in the question's
 language first (named when the passage's language is detected) and to retry
 with other words. The answer is graded the way the main run grades that kind
@@ -564,7 +565,7 @@ model", and `evaluate`/`freeze` report that no question passed.
 | `quality_check_model` | empty | Its model, at the writer's address; empty — the writer model |
 | `filter_model` | empty | Web check model; empty — no web check, nothing answerable can be asked |
 | `filter_judge_model` | `anthropic/claude-sonnet-5` | Judge of the web check; empty — the first judge |
-| `web_check_engine` | `plugin` | The web check's search: `plugin` (Exa) or `native` |
+| `web_check_engine` | `plugin` | The web check's search: `plugin` (Exa through OpenRouter), `exa` (the Exa API, any provider, needs the Exa key; [04-evaluation.md](04-evaluation.md)) or `native` |
 | `web_check_max_calls` | `3` | Searches per question for the web check (the tested models: `web_search_max_calls`) |
 | `web_check_mirror_domains` | `[]` | Sites that reprint the publisher and its social accounts (per target, e.g. `["vive.click"]` for la diaria, `["nationalcybersecurity.com","multikhabar.com","aiweekly.co","lsbrx.com","linkedin.com/company/tech-policy-press"]` for Tech Policy Press). Left out of the tested models' and the web check's searches with `web_search_excluded_domains`; a web check answer citing only these keeps the question; the report flags citations on them |
 | `web_check_recheck_days` | `0` | Check a question in the set again once its last check is this old; 0 — once |

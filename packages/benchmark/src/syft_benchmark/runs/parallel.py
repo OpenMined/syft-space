@@ -212,6 +212,7 @@ class RunCache:
         settings: Settings,
         web_search: bool = False,
         web_search_engine: str = "",
+        web_search_query: str = "",
     ) -> tuple[str, dict[str, Any]]:
         """A model answer to a prompt at zero temperature, asked once.
 
@@ -250,6 +251,7 @@ class RunCache:
                 settings=settings,
                 web_search=web_search,
                 web_search_engine=web_search_engine,
+                web_search_query=web_search_query,
                 role=cost.SUBJECTS,
             )
             # What the call took, so a reused answer carries it rather than

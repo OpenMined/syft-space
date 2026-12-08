@@ -15,6 +15,12 @@ from sqlalchemy import func, select
 
 from syft_benchmark.config import Settings, get_settings
 from syft_benchmark.db import QaPair, Result, Run, session_scope
+from syft_benchmark.llm.web_search import (
+    exa_cost_of,
+    search_count_of,
+    search_engine_of,
+    search_queries_of,
+)
 from syft_benchmark.question_order import answer_order, pair_order
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE, citations_of
@@ -104,6 +110,11 @@ class CallView:
     # The budget the call ended on, after any doubling — the number to raise.
     max_tokens: int | None
     length_retries: int
+    # The search it was given ("exa", "exa_api", "native"; None — none), the
+    # searches made where known, and the Exa API's share of the cost.
+    search_engine: str | None = None
+    searches: int | None = None
+    exa_cost_usd: float | None = None
 
 
 @dataclass(slots=True)
@@ -162,6 +173,9 @@ class ResultView:
     # trail is megabytes.
     prompts: PromptsView | None = None
     fragments: list[FragmentView] | None = None
+    # The Exa API engine's queries with the pages found, text whole; None —
+    # another engine, no search, or not asked for.
+    web_search_queries: list[dict[str, Any]] | None = None
 
 
 def _log_of(block: dict[str, Any]) -> list[dict[str, Any]]:
@@ -246,6 +260,9 @@ def _call_of(audit: Any) -> CallView | None:
         finish_reason=str(call.get("finish_reason") or ""),
         max_tokens=int(tokens) if isinstance(tokens, int) else None,
         length_retries=int(call.get("length_retries") or 0),
+        search_engine=search_engine_of(audit),
+        searches=search_count_of(audit),
+        exa_cost_usd=exa_cost_of(audit),
     )
 
 
@@ -341,7 +358,14 @@ def _view(
         fragment_max_chars=_params_int(run.params, "fragment_max_chars"),
         prompts=_prompts_of(result.audit) if prompts else None,
         fragments=_fragments_of(result) if prompts else None,
+        web_search_queries=_queries_of(result.audit) if prompts else None,
     )
+
+
+def _queries_of(audit: Any) -> list[dict[str, Any]] | None:
+    """The Exa API engine's queries out of the audit record, in a fixed shape."""
+    found = search_queries_of(audit) if isinstance(audit, dict) else None
+    return [q for q in found if isinstance(q, dict)] if found is not None else None
 
 
 def get_result(

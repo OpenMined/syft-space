@@ -29,6 +29,16 @@ from syft_benchmark.llm.errors import (
     error_detail,
     retry_after_of,
 )
+from syft_benchmark.llm.exa import (
+    EXA_API,
+    FUNCTION,
+    ExaError,
+    ExaFatalError,
+    ExaSearch,
+    check_exa,
+    mark_refused,
+    refused_reason,
+)
 from syft_benchmark.llm.providers import api_root, kind_for_url
 from syft_benchmark.llm.tuning import judge_tuning, refuses_tuning
 from syft_benchmark.llm.web_search import (
@@ -41,11 +51,13 @@ from syft_benchmark.llm.web_search import (
     excludes_domains,
     over_cap,
     refuses_search,
+    remember_skipped,
     search_mechanism,
     search_missed,
     search_requests,
     search_steps,
     step_down,
+    steps_skipped,
     supports_web_search,
 )
 
@@ -100,6 +112,7 @@ def chat(
     messages: list[dict[str, str]] | None = None,
     web_search: bool = False,
     web_search_engine: str = "",
+    web_search_query: str = "",
     judging: bool = False,
     role: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -129,10 +142,18 @@ def chat(
             for a model without tool calling). An answer that shows no search
             is asked once more with the Exa plugin, which always searches.
             Elsewhere the call goes without it and usage says
-            ``web_search: False``
-        web_search_engine: "native", "plugin" (Exa) or "auto" (native when the
-            catalogue says the model has it, else Exa); "" — the settings'
-            ``web_search_engine``
+            ``web_search: False``. Engine "exa" works with any provider: the
+            benchmark calls the Exa API itself (see ``llm/exa.py``)
+        web_search_engine: "native", "plugin" (Exa through OpenRouter), "auto"
+            (native when the catalogue says the model has it, else Exa) or
+            "exa" (the Exa API, called here: a ``web_search`` function forced
+            on the first turn, then unforced, then the results put into the
+            prompt, stepping down on refusals; the prompt at once for a model
+            without tool calling); "" — the settings' ``web_search_engine``
+        web_search_query: What engine "exa" searches for when it puts the
+            results into the prompt; "" — the last user message. A prompt that
+            carries endpoint material passes the bare question, so the
+            material never leaves for Exa
         judging: A judge call: ``judge_temperature`` and
             ``judge_reasoning_effort`` replace ``temperature``, sent only where
             the catalogue says the model takes them (see judge_tuning); a
@@ -154,7 +175,12 @@ def chat(
         left them out; see ``excludes_domains``) and, for a tested model
         (``web_search_max_calls``) or the web check (``web_check_max_calls``),
         web_search_max_calls (the cap) and
-        web_search_over_cap (the provider reports more searches than it)
+        web_search_over_cap (the provider reports more searches than it).
+        Engine "exa" also returns web_search_queries ([{query, results:
+        [{url, title, published_date, text}]}]) and exa_cost_usd (Exa's
+        charge; None — not reported); its web_search_via is "function" or
+        "prompt", web_search_requests the exact count, citations every page
+        shown, and cost_usd includes the Exa charge
 
     Raises:
         ExternalCallBlocked: the model's address is outside the perimeter
@@ -215,8 +241,71 @@ def chat(
         honoured = excluded and excludes_domains(engine, chosen, len(excluded), conf)
         return excluded if honoured else []
 
-    if web_search and supports_web_search(base_url):
-        asked_engine = web_search_engine or str(conf.web_search_engine)
+    asked_engine = web_search_engine or str(conf.web_search_engine)
+    # Engine "exa": the tool loop runs here, so any provider can search.
+    exa_search: ExaSearch | None = None
+    # Why an "exa" call searched with OpenRouter's Exa plugin instead; "" —
+    # it did not. What Exa charged before it gave out stays in the usage.
+    exa_fallback = ""
+    exa_spent: float | None = None
+    asked_messages = list(body["messages"])
+
+    def exa_to_plugin(reason: str) -> bool:
+        """Exa cannot search (no key, refused key or credit, or down): the
+        same call with OpenRouter's Exa plugin, from the caller's messages.
+        False where the provider has no plugin (not OpenRouter)."""
+        nonlocal searched, steps, exa_search, exa_fallback, exa_spent
+        if not supports_web_search(base_url):
+            return False
+        if exa_search is not None and exa_search.cost_usd is not None:
+            exa_spent = (exa_spent or 0.0) + exa_search.cost_usd
+        exa_search = None
+        exa_fallback = reason
+        body["messages"] = list(asked_messages)
+        searched = EXA
+        steps = search_steps(search_mechanism(chosen, conf), wire, EXA)
+        apply_search(body, steps[0], EXA, results, calls, excluding(EXA))
+        return True
+
+    def exa_failed(exc: Exception) -> str:
+        """The fallback reason for an Exa failure; a refused key is
+        remembered, so the next calls skip Exa for a while."""
+        if isinstance(exc, ExaFatalError):
+            reason = f"exa_refused: {exc}"
+            mark_refused(reason)
+            return reason
+        return f"exa_failed: {exc}"
+
+    if web_search and asked_engine == EXA_API:
+        reason = refused_reason()
+        exa_failure: Exception | None = ExaFatalError(reason) if reason else None
+        if not reason:
+            try:
+                check_exa(conf)
+                exa_search = ExaSearch(
+                    conf,
+                    list(body["messages"]),
+                    mechanism=FUNCTION
+                    if search_mechanism(chosen, conf) == "tool"
+                    else "prompt",
+                    cap=calls,
+                    excluded=excluded,
+                    role=role,
+                    skipped=steps_skipped(wire, EXA_API),
+                    query=web_search_query,
+                )
+                exa_search.start()
+            except (ExaError, ExaFatalError) as exc:
+                reason, exa_failure = exa_failed(exc), exc
+        if not reason:
+            searched = EXA_API
+            assert exa_search is not None
+            exa_search.apply(body)
+        elif not exa_to_plugin(reason):
+            # No plugin to fall back on: Exa's own failure, as before.
+            assert exa_failure is not None
+            raise exa_failure
+    elif web_search and supports_web_search(base_url):
         searched = engine_for(asked_engine, chosen, conf)
         steps = search_steps(search_mechanism(chosen, conf), wire, searched)
         apply_search(body, steps[0], searched, results, calls, excluding(searched))
@@ -291,6 +380,21 @@ def chat(
             content = ((choice.get("message") or {}).get("content") or "").strip()
             finish = str(choice.get("finish_reason") or "")
 
+            if (
+                exa_search is not None
+                and exa_search.mechanism == FUNCTION
+                and (choice.get("message") or {}).get("tool_calls")
+            ):
+                # The model searched: run its searches, send the results back.
+                try:
+                    exa_search.answer_calls(choice.get("message") or {})
+                except (ExaError, ExaFatalError) as exc:
+                    if not exa_to_plugin(exa_failed(exc)):
+                        raise
+                    continue
+                exa_search.apply(body)
+                continue
+
             usage: dict[str, Any] = dict(data.get("usage") or {})
             usage.update(
                 # Who served the call, when the provider is a router rather
@@ -316,6 +420,16 @@ def chat(
                     reasoning_effort=(body.get("reasoning") or {}).get("effort")
                     or False,
                 )
+            if exa_search is not None:
+                usage.update(exa_search.usage(calls))
+                if exa_search.cost_usd is not None:
+                    usage["cost_usd"] = (spent or 0.0) + exa_search.cost_usd
+            if exa_fallback:
+                # Asked for "exa", searched with OpenRouter's Exa plugin.
+                usage["web_search_fallback"] = exa_fallback
+                if exa_spent is not None:
+                    usage["exa_cost_usd"] = exa_spent
+                    usage["cost_usd"] = (spent or 0.0) + exa_spent
             if steps:
                 usage.update(
                     web_search_via=steps[0].mechanism,
@@ -376,10 +490,32 @@ def chat(
             # can pull whole objects out of it.
             usage["latency_s"] = round(time.monotonic() - started, 3)
             return content, usage
+        except (ExaError, ExaFatalError):
+            # Exa itself failed, after its own retries, or refused its key:
+            # asking the model again would not cure it.
+            raise
         except LLMFatalError as exc:
             # A judge's reasoning effort or temperature refused: step it down.
             if judging and refuses_tuning(exc, named, body, wire, asked_effort):
                 continue
+            # Engine "exa": the function or its forcing refused — unforced,
+            # then the results in the prompt.
+            if (
+                exa_search is not None
+                and exa_search.mechanism == FUNCTION
+                and refuses_search(exc, named, "tool_choice" in body)
+            ):
+                try:
+                    stepped = exa_search.step_down()
+                except (ExaError, ExaFatalError) as failed:
+                    # The prompt's own search failed on the way down.
+                    if not exa_to_plugin(exa_failed(failed)):
+                        raise failed from exc
+                    continue
+                if stepped:
+                    remember_skipped(wire, EXA_API, exa_search.skipped)
+                    exa_search.apply(body)
+                    continue
             # A refused search step: the next one down, at once. Forcing the
             # tool or the tool itself can be refused where plain search works.
             if len(steps) > 1 and refuses_search(exc, named, bool(steps[0].forcing)):

@@ -1208,7 +1208,12 @@ def test_the_form_describes_the_web_search_fields() -> None:
 
     fields = {f["name"]: f for f in describe(Instrument)}
 
-    assert fields["web_search_engine"]["choices"] == ["auto", "native", "plugin"]
+    assert fields["web_search_engine"]["choices"] == [
+        "auto",
+        "native",
+        "plugin",
+        "exa",
+    ]
     assert fields["web_search_engine"]["group"] == "arms"
     assert fields["web_search_closed_book"]["type"] == "boolean"
     assert fields["web_search_generator"]["group"] == "dataset"

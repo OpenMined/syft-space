@@ -220,6 +220,7 @@
                   v-if="
                     armOf(detail, arm)?.search_engine ||
                     armOf(detail, arm)?.cites_article ||
+                    armOf(detail, arm)?.found_article ||
                     armOf(detail, arm)?.cites_mirror ||
                     armOf(detail, arm)?.search_exclusion === false ||
                     armOf(detail, arm)?.search_over_cap
@@ -240,11 +241,7 @@
                   </Hint>
                   <Hint
                     v-if="armOf(detail, arm)?.search_engine"
-                    :text="
-                      typeof armOf(detail, arm)?.searches === 'number'
-                        ? SEARCHES_TIP
-                        : SEARCHES_UNKNOWN_TIP
-                    "
+                    :text="searchesTip(armOf(detail, arm)!)"
                   >
                     <span
                       class="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
@@ -257,6 +254,16 @@
                       class="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
                       data-testid="cites-article"
                       ><FileText class="size-3" aria-hidden="true" />Cites this article</span
+                    >
+                  </Hint>
+                  <Hint
+                    v-if="armOf(detail, arm)?.found_article && !armOf(detail, arm)?.cites_article"
+                    :text="FOUND_ARTICLE_TIP"
+                  >
+                    <span
+                      class="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                      data-testid="found-article"
+                      ><FileText class="size-3" aria-hidden="true" />Found this article</span
                     >
                   </Hint>
                   <Hint v-if="armOf(detail, arm)?.cites_mirror" :text="CITES_MIRROR_TIP">
@@ -301,6 +308,10 @@
                   v-if="armOf(detail, arm)?.citations?.length"
                   :citations="armOf(detail, arm)!.citations!"
                   data-testid="citations"
+                />
+                <SearchQueries
+                  v-if="armOf(detail, arm)?.search_queries?.length"
+                  :queries="armOf(detail, arm)!.search_queries!"
                 />
               </span>
             </div>
@@ -465,6 +476,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, CircleHelp, Copy, FileText, Search, SearchX } from 'lucide-vue-next'
 import type {
+  BenchmarkArmDetail,
   BenchmarkQuestionDetail,
   BenchmarkQuestionJudge,
   BenchmarkQuestionObservation,
@@ -496,6 +508,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { apiErrorDetail } from '@/lib/errors'
 import Hint from '../Hint.vue'
 import CitationLinks from './CitationLinks.vue'
+import SearchQueries from './SearchQueries.vue'
 import { useReport, useRun } from './context'
 import QuestionDialog from './details/QuestionDialog.vue'
 import VerdictPill from './details/VerdictPill.vue'
@@ -509,6 +522,7 @@ import {
   EXPECTED_FILTER_LABEL,
   EXPECTED_LABEL,
   EXPECTED_TIP,
+  FOUND_ARTICLE_TIP,
   GROUP_LABEL,
   SEARCH_UNUSED_TIP,
   SEARCHES_UNKNOWN_TIP,
@@ -734,6 +748,12 @@ function armOf(d: BenchmarkQuestionDetail, arm: Arm) {
 }
 
 const SEARCHES_TIP = 'Web searches the provider reports for this answer.'
+const EXA_SEARCHES_TIP = 'Searches the benchmark ran through the Exa API for this answer.'
+
+function searchesTip(a: BenchmarkArmDetail): string {
+  if (a.search_engine === 'exa_api') return EXA_SEARCHES_TIP
+  return typeof a.searches === 'number' ? SEARCHES_TIP : SEARCHES_UNKNOWN_TIP
+}
 
 function searchLabel(engine: string): string {
   return searchEngineLabel(engine, run.model.value ?? '')

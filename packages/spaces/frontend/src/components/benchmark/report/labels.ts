@@ -56,20 +56,32 @@ export function verdictTone(verdict: string): string {
 /** Tooltip of a `Searched: no` chip when the API gives no reason. */
 export const SEARCH_UNUSED_TIP = 'Asked to search the web, but cited nothing.'
 
-/** The chip naming the search an answer was given: `Exa search`, `OpenAI search`. */
+/** The chip naming the search an answer was given: `Exa search`, `Exa API search`, `OpenAI search`. */
 export function searchEngineLabel(engine: string, model: string): string {
   if (engine === 'exa') return 'Exa search'
+  if (engine === 'exa_api') return 'Exa API search'
   return `${vendorName(model) ?? 'Native'} search`
 }
 
 export function searchEngineTip(engine: string): string {
-  return engine === 'exa'
-    ? 'Searched the web through Exa, the search OpenRouter runs for any model.'
-    : 'Searched the web with its provider’s own search engine.'
+  if (engine === 'exa')
+    return 'Searched the web through Exa, the search OpenRouter runs for any model.'
+  if (engine === 'exa_api')
+    return 'Searched the web through the Exa API, called by the benchmark: every query and page found is kept.'
+  return 'Searched the web with its provider’s own search engine.'
 }
 
 export const CITES_ARTICLE_TIP =
   'One of the pages it cited is the article this question was written from.'
+
+export const FOUND_ARTICLE_TIP =
+  'Its search found the article this question was written from, so the model saw it, cited or not.'
+
+export const SEARCH_QUERIES_TIP =
+  'What the model searched for through the Exa API, and the pages each search returned.'
+
+export const EXA_COST_TIP =
+  'Paid to Exa for the searches the benchmark ran. Already counted in each role’s cost, the total and the run’s cost cap.'
 
 export const CITES_MIRROR_TIP =
   'One of the pages it cited reprints your articles or is your outlet’s social account: it read your text elsewhere.'

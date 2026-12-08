@@ -120,7 +120,7 @@ All routes except `/health` require `BENCH_CONTROL_TOKEN`.
 | Route | What it does |
 | --- | --- |
 | `GET /health` | No key: is the service up, is a key configured |
-| `GET /capabilities` | Arms, blocks, generators, models, text metrics, provider |
+| `GET /capabilities` | Arms, blocks, generators, models, text metrics, provider, the search engines it can run (`web_search_engines`, `web_check_engines`; `exa` only with the Exa key, else `exa_unavailable` says why) |
 | `GET /schema` | The shape of the settings fields: names, types, bounds, choices, groups |
 | `GET /models` | The model catalogue, filtered (`q`, `vendor`, `supports`, `lacks`, `web_search`, `include_retired`, `limit`) |
 | `POST /models/refresh` | Fetch the provider's model list and store it |
@@ -331,7 +331,11 @@ runs beside the target's measurements, never blocking them.
 
 Each job charges its own cost meter, the pass and screening workers included,
 so `max_job_usd` and `cost.by_role` stay per job beside another job; `cost.usd`
-(the key's spend before and after) counts both while two jobs overlap.
+(the key's spend before and after) counts both while two jobs overlap. The
+Exa API engine's searches are charged to the role of
+the call they served, so they count in `by_role`, `total_usd` and the cap;
+`cost.exa_usd` (and `exa_by_role`) repeats them on their own. The key spend
+(`cost.usd`) is OpenRouter's and does not hold them.
 
 | State | Meaning |
 | --- | --- |

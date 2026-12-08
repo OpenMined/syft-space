@@ -5,6 +5,7 @@
  * Kept free of Vue so every rule here is testable on its own.
  */
 import type {
+  BenchmarkCapabilities,
   BenchmarkCombinePeriod,
   BenchmarkInstrumentLayer,
   BenchmarkLayer,
@@ -19,6 +20,8 @@ import { companyOf } from './models'
 export interface Choice {
   value: string
   label: string
+  /** Shown but not selectable. */
+  disabled?: boolean
 }
 
 export const DATASET_MODES: Choice[] = [
@@ -64,11 +67,50 @@ export function combinePeriodsOf(
   return COMBINE_PERIODS.filter((p) => values?.includes(p))
 }
 
+/** The search engine that calls the Exa API from the benchmark itself. */
+export const EXA_API = 'exa'
+
 export const WEB_ENGINES: Choice[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'native', label: 'Built-in' },
-  { value: 'plugin', label: 'OpenRouter plugin' },
+  { value: 'plugin', label: 'Exa via OpenRouter' },
+  { value: EXA_API, label: 'Exa API (direct)' },
 ]
+
+/** The web check names its engine: no "auto". */
+export const WEB_CHECK_ENGINES: Choice[] = [
+  { value: 'plugin', label: 'Exa via OpenRouter' },
+  { value: 'native', label: 'Built-in' },
+  { value: EXA_API, label: 'Exa API (direct)' },
+]
+
+/** Why the Exa API engine can't be used here; null when it can. */
+export function exaUnavailable(caps: BenchmarkCapabilities | null | undefined): string | null {
+  if (caps?.web_search_engines?.includes(EXA_API)) return null
+  return caps?.exa_unavailable || 'This benchmark does not offer the Exa API'
+}
+
+/** The engine choices, the Exa API disabled with its reason when it can't run. */
+export function engineChoices(
+  choices: Choice[],
+  caps: BenchmarkCapabilities | null | undefined,
+): Choice[] {
+  const reason = exaUnavailable(caps)
+  if (!reason) return choices
+  return choices.map((c) =>
+    c.value === EXA_API ? { ...c, label: `${c.label}: ${reason}`, disabled: true } : c,
+  )
+}
+
+/** Why the page can't be saved with the Exa API engine; empty when it can. */
+export function exaProblemsOf(
+  form: Pick<SetupForm, 'webEngine' | 'webCheckEngine'>,
+  caps: BenchmarkCapabilities | null | undefined,
+): string[] {
+  const reason = exaUnavailable(caps)
+  if (!reason || (form.webEngine !== EXA_API && form.webCheckEngine !== EXA_API)) return []
+  return [`Exa API search can't run: ${reason}.`]
+}
 
 /** Who settles a question the user returned by hand. */
 export const MANUAL_PRIORITIES: Choice[] = [
@@ -189,11 +231,15 @@ export interface SetupForm {
   webAlone: boolean
   webWithData: boolean
   webEngine: string
+  /** The web check's search engine. */
+  webCheckEngine: string
   webMaxResults: number
   /** 0 means the provider's own limit. */
   webMaxSearches: number
   /** Comma-separated domains kept out of search. */
   webExcludedDomains: string
+  /** Comma-separated sites that reprint the publisher; also kept out of search. */
+  webMirrorDomains: string
   retrievalTopK: number
   contextDocs: number
   fragmentMaxChars: number
@@ -263,6 +309,7 @@ const BENCH_DEFAULTS = {
   retrieval_eval: false,
   web_search_judge: false,
   web_search_engine: 'plugin',
+  web_check_engine: 'plugin',
   web_search_max_results: 5,
   web_search_max_calls: 1,
   manual_status_priority: 'filter',
@@ -346,6 +393,7 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
   const policy = str(instrument, 'judge_policy')
   const temperatures = instrument.monte_carlo_temperatures ?? FALLBACK.monte_carlo_temperatures
   const engine = str(instrument, 'web_search_engine', BENCH_DEFAULTS.web_search_engine)
+  const checkEngine = str(instrument, 'web_check_engine', BENCH_DEFAULTS.web_check_engine)
   const priority = str(instrument, 'manual_status_priority')
   const reasoning = str(instrument, 'judge_reasoning_effort', BENCH_DEFAULTS.judge_reasoning_effort)
   const judgeTemperature = instrument.judge_temperature
@@ -386,9 +434,13 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     webEngine: WEB_ENGINES.some((e) => e.value === engine)
       ? engine
       : BENCH_DEFAULTS.web_search_engine,
+    webCheckEngine: WEB_CHECK_ENGINES.some((e) => e.value === checkEngine)
+      ? checkEngine
+      : BENCH_DEFAULTS.web_check_engine,
     webMaxResults: num(instrument, 'web_search_max_results'),
     webMaxSearches: num(instrument, 'web_search_max_calls'),
     webExcludedDomains: strings(instrument, 'web_search_excluded_domains').join(', '),
+    webMirrorDomains: strings(instrument, 'web_check_mirror_domains').join(', '),
     retrievalTopK: num(probe, 'retrieval_top_k'),
     contextDocs: num(instrument, 'context_docs'),
     fragmentMaxChars: num(instrument, 'fragment_max_chars'),
@@ -460,11 +512,16 @@ const EXCLUDING_SEARCH: Record<string, number> = { anthropic: Infinity, xai: 5 }
 
 /** Tested models whose built-in search may ignore the domains left out of search. */
 export function exclusionGapsOf(
-  form: Pick<SetupForm, 'webAlone' | 'webWithData' | 'webEngine' | 'webExcludedDomains' | 'models'>,
+  form: Pick<
+    SetupForm,
+    'webAlone' | 'webWithData' | 'webEngine' | 'webExcludedDomains' | 'webMirrorDomains' | 'models'
+  >,
 ): string[] {
-  const count = parseDomainList(form.webExcludedDomains).length
+  // Reprinting sites are left out of search with the excluded domains.
+  const count = parseDomainList(`${form.webExcludedDomains} ${form.webMirrorDomains}`).length
   const searches = form.webAlone || form.webWithData
-  if (!searches || form.webEngine === 'plugin' || !count) return []
+  // Exa, through OpenRouter or direct, leaves them out for every model.
+  if (!searches || form.webEngine === 'plugin' || form.webEngine === EXA_API || !count) return []
   return form.models.filter((model) => !(count <= (EXCLUDING_SEARCH[companyOf(model)] ?? 0)))
 }
 
@@ -587,6 +644,12 @@ export function buildRequest(
       : BENCH_DEFAULTS.web_search_engine,
   )
   i(
+    'web_check_engine',
+    WEB_CHECK_ENGINES.some((e) => e.value === form.webCheckEngine)
+      ? form.webCheckEngine
+      : BENCH_DEFAULTS.web_check_engine,
+  )
+  i(
     'web_search_max_results',
     Math.min(
       20,
@@ -601,6 +664,7 @@ export function buildRequest(
     ),
   )
   i('web_search_excluded_domains', parseDomainList(form.webExcludedDomains))
+  i('web_check_mirror_domains', parseDomainList(form.webMirrorDomains))
   i('manual_status_priority', form.manualPriority === 'manual' ? 'manual' : 'filter')
   i(
     'concurrency',

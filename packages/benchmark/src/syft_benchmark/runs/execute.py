@@ -418,6 +418,7 @@ def _ask_model_with_context(
         settings=settings,
         web_search=searching,
         web_search_engine=engine,
+        web_search_query=question,
         role=cost.SUBJECTS,
     )
 
@@ -676,6 +677,7 @@ async def aask_once(
             settings=settings,
             web_search=searching,
             web_search_engine=engine,
+            web_search_query=pair.question,
         )
     except LLMError as exc:
         answer = f"{ERROR_PREFIX} {exc}"
@@ -719,8 +721,13 @@ _AUDITED_CALL_FIELDS = (
     # The search cap of the call, and whether the provider reports more.
     "web_search_max_calls",
     "web_search_over_cap",
-    # USD of the call (None: not priced).
+    # USD of the call (None: not priced), and the Exa API's share of it.
     "cost_usd",
+    "exa_cost_usd",
+    # The Exa API engine: every query and the pages it found, and why a call
+    # asked for it searched with OpenRouter's Exa plugin instead.
+    "web_search_queries",
+    "web_search_fallback",
 )
 
 

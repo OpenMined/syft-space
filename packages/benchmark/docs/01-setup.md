@@ -250,6 +250,25 @@ All four are needed: address, key, lifted ban, listed host. The generator then
 receives whole documents and the judge receives questions and gold answers, so
 corpus fragments leave the perimeter. Use only on a public or synthetic corpus.
 
+### The Exa API
+
+The `exa` search engine ([04-evaluation.md](04-evaluation.md)) calls the Exa
+API from the benchmark, so it needs a key and its host in the perimeter:
+
+```bash
+# in .env
+BENCH_EXA_API_KEY=...            # or EXA_API_KEY
+BENCH_EXTERNAL_HOSTS=["openrouter.ai", "api.exa.ai"]
+```
+
+The key can also be stored sealed: `printf %s "..." | uv run syft-benchmark
+secrets set exa_api_key`. Without a key `/capabilities` leaves `exa` out of
+`web_search_engines` and `web_check_engines` and says why in
+`exa_unavailable`; the Space's form shows the engine disabled, and a launch or
+save that names it is refused with 422. The queries the tested models send go
+to Exa, so they leave the perimeter like the questions do with an external
+model.
+
 ---
 
 ## Checking that everything is in place

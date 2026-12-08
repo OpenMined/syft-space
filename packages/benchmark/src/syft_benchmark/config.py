@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -205,15 +205,18 @@ class WebSearchEngine(StrEnum):
 
     ``NATIVE`` is the model's own search, ``PLUGIN`` the Exa engine (OpenRouter's
     web plugin). ``AUTO`` takes native when the catalogue says the model has it.
+    ``EXA`` is the Exa API called by the benchmark itself, for any provider.
     """
 
     AUTO = "auto"
     NATIVE = "native"
     PLUGIN = "plugin"
+    EXA = "exa"
 
 
 class WebCheckEngine(StrEnum):
-    """The web check's search: Exa (``PLUGIN``) or the model's own (``NATIVE``).
+    """The web check's search: Exa through OpenRouter (``PLUGIN``), the model's
+    own (``NATIVE``), or the Exa API called by the benchmark (``EXA``).
 
     No "auto": the check decides what the tested models could have found, so
     its search is named, not inferred from the model.
@@ -221,6 +224,7 @@ class WebCheckEngine(StrEnum):
 
     NATIVE = "native"
     PLUGIN = "plugin"
+    EXA = "exa"
 
 
 class JudgeReasoningEffort(StrEnum):
@@ -671,6 +675,31 @@ class Settings(BaseSettings):
         ),
     )
 
+    # --- The Exa API, called by the benchmark itself (engine "exa"): any
+    # provider, every query and the pages found kept with the answer.
+    exa_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "BENCH_EXA_API_KEY", "EXA_API_KEY", "exa_api_key"
+        ),
+        description="The Exa API key, for the exa search engine",
+    )
+    exa_url: str = Field(
+        default="https://api.exa.ai",
+        description=(
+            "The Exa API address; its host must be in external_hosts like a " "model's"
+        ),
+    )
+    exa_max_characters: int = Field(
+        default=2000,
+        ge=200,
+        le=20000,
+        description=(
+            "Page text per Exa result, in characters: what the model is shown "
+            "and what is kept"
+        ),
+    )
+
     # --- The measurement arms. Both by default: A and C differ by exactly the
     # context, and that difference is the measurement.
     arms: list[ContextMode] = Field(
@@ -1080,6 +1109,10 @@ class Settings(BaseSettings):
     def _search_domains(cls, value: list[str]) -> list[str]:
         return search_domains(value)
 
+    def exa_available(self) -> bool:
+        """Whether the exa search engine can be used: its key is set."""
+        return bool(self.exa_api_key.strip())
+
     def search_exclusions(self) -> list[str]:
         """What the tested models' and the web check's searches leave out:
         the excluded domains and the publisher's mirrors."""
@@ -1117,41 +1150,51 @@ class Settings(BaseSettings):
         Written into ``runs.params`` and the audit export, so a report row says
         which threshold and ceilings produced it.
         """
-        return {
-            "profile": self.methodology_profile,
-            # A run over a slice and one over the whole set must not be added up.
-            "question_set": str(self.question_set) if self.question_set else "",
-            "retrieval_top_k": self.retrieval_top_k,
-            "similarity_threshold": self.similarity_threshold,
-            "context_source": self.context_source.value,
-            "context_docs": self.context_docs,
-            # A ceiling on what the model was shown, not on what was stored.
-            "fragment_max_chars": self.fragment_max_chars,
-            "answer_max_tokens": self.answer_max_tokens,
-            "endpoint_max_tokens": self.endpoint_max_tokens,
-            "endpoint_temperature": self.endpoint_temperature,
-            "key_facts_threshold": self.key_facts_threshold,
-            "text_metrics": [m.value for m in self.text_metrics],
-            "denial_rounds": self.denial_rounds,
-            "monte_carlo_temperatures": list(self.monte_carlo_temperatures),
-            "monte_carlo_trials": self.monte_carlo_trials,
-            # Searching changes what a model can answer, so it is part of how a
-            # row was obtained.
-            "web_search_engine": self.web_search_engine.value,
-            "web_search_closed_book": self.web_search_closed_book,
-            "web_search_with_context": self.web_search_with_context,
-            "web_search_judge": self.web_search_judge,
-            "web_search_max_results": self.web_search_max_results,
-            "web_search_max_calls": self.web_search_max_calls,
-            "web_search_excluded_domains": list(self.web_search_excluded_domains),
-            # How the judges were tuned decides their verdicts.
-            "judge_temperature": self.judge_temperature,
-            "judge_reasoning_effort": self.judge_reasoning_effort.value,
-        } | (
-            # Also left out of the searches; recorded only where set.
-            {"web_check_mirror_domains": list(self.web_check_mirror_domains)}
-            if self.web_check_mirror_domains
-            else {}
+        return (
+            {
+                "profile": self.methodology_profile,
+                # A run over a slice and one over the whole set must not be added up.
+                "question_set": str(self.question_set) if self.question_set else "",
+                "retrieval_top_k": self.retrieval_top_k,
+                "similarity_threshold": self.similarity_threshold,
+                "context_source": self.context_source.value,
+                "context_docs": self.context_docs,
+                # A ceiling on what the model was shown, not on what was stored.
+                "fragment_max_chars": self.fragment_max_chars,
+                "answer_max_tokens": self.answer_max_tokens,
+                "endpoint_max_tokens": self.endpoint_max_tokens,
+                "endpoint_temperature": self.endpoint_temperature,
+                "key_facts_threshold": self.key_facts_threshold,
+                "text_metrics": [m.value for m in self.text_metrics],
+                "denial_rounds": self.denial_rounds,
+                "monte_carlo_temperatures": list(self.monte_carlo_temperatures),
+                "monte_carlo_trials": self.monte_carlo_trials,
+                # Searching changes what a model can answer, so it is part of how a
+                # row was obtained.
+                "web_search_engine": self.web_search_engine.value,
+                "web_search_closed_book": self.web_search_closed_book,
+                "web_search_with_context": self.web_search_with_context,
+                "web_search_judge": self.web_search_judge,
+                "web_search_max_results": self.web_search_max_results,
+                "web_search_max_calls": self.web_search_max_calls,
+                "web_search_excluded_domains": list(self.web_search_excluded_domains),
+                # How the judges were tuned decides their verdicts.
+                "judge_temperature": self.judge_temperature,
+                "judge_reasoning_effort": self.judge_reasoning_effort.value,
+            }
+            | (
+                # How much page text the Exa API returned; only where it searched.
+                {"exa_max_characters": self.exa_max_characters}
+                if WebSearchEngine.EXA
+                in (self.web_search_engine, self.web_check_engine)
+                else {}
+            )
+            | (
+                # Also left out of the searches; recorded only where set.
+                {"web_check_mirror_domains": list(self.web_check_mirror_domains)}
+                if self.web_check_mirror_domains
+                else {}
+            )
         )
 
 
@@ -1277,7 +1320,14 @@ BOOTSTRAP_FIELDS: frozenset[str] = frozenset(
 # copied into every job snapshot and run params, handed out by /defaults and
 # written to the log, and a key would travel with them.
 SECRET_FIELDS: frozenset[str] = frozenset(
-    {"llm_api_key", "generator_key", "judge_key", "subject_key", "filter_key"}
+    {
+        "llm_api_key",
+        "generator_key",
+        "judge_key",
+        "subject_key",
+        "filter_key",
+        "exa_api_key",
+    }
 )
 
 

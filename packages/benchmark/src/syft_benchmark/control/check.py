@@ -26,6 +26,7 @@ from syft_benchmark.llm import (
     check_perimeter,
     configured_providers,
 )
+from syft_benchmark.llm.roles import exa_refusal
 from syft_benchmark.runs.endpoint import endpoint_mode
 from syft_benchmark.runs.execute import blocker_code
 from syft_benchmark.sources import ChromaClient, ChromaError, load_documents
@@ -123,6 +124,10 @@ def check(
     # The perimeter, for the same reason as the index: it is one of the things
     # that will stop a measurement, and pressing "check" is a cheaper way to
     # find that out than an hour into a run.
+    # A search engine that needs a key nobody set fails every searching call.
+    missing_key = exa_refusal(conf)
+    if missing_key:
+        out.problems.append(missing_key)
     try:
         check_perimeter(conf)
     except ExternalCallBlocked as exc:
