@@ -54,7 +54,8 @@ def _chunks(n: int) -> list[dict]:
 async def _store(n: int) -> _FakeCollection:
     # Bypass __init__ (no ChromaDB/ONNX); stub the embedder.
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store.config = ChromaDBLocalVectorStore.CONFIG_MODEL(collectionName="c")
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
     coll = _FakeCollection()
     await store._store_chunks(coll, _chunks(n))
     return coll

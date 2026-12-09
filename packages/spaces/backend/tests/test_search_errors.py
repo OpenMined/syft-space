@@ -45,6 +45,8 @@ def _failing_store(monkeypatch) -> ChromaDBLocalVectorStore:
     monkeypatch.setattr(store_module, "_chromadb_available", lambda: True)
 
     class _Collection:
+        metadata = {store_module.MODEL_KEY: store_module.EMBEDDING_MODEL}
+
         async def query(self, **kwargs):
             raise ValueError(_MISMATCH)
 
@@ -54,7 +56,7 @@ def _failing_store(monkeypatch) -> ChromaDBLocalVectorStore:
 
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
     store.config = SimpleNamespace(collection_name="docs")
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
 
     async def _client():
         return _Client()

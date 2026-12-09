@@ -37,12 +37,11 @@ IMAGE_ENDPOINT_PREFIX = "/api/v1/datasets"
 # HF tokenizer. See _build_hybrid_chunker.
 _TABULAR_EXTS = {".csv", ".xls", ".xlsx"}
 
-# Docling's default prose tokenizer. max_tokens is all-MiniLM-L6-v2's
-# max_seq_length, passed explicitly so docling does not fetch the config to
-# read it. It only sizes chunks: the embedder (multilingual-e5-large, see the
-# ChromaDB store) has a 512-token window, and this WordPiece tokenizer splits
-# non-English text into more tokens than E5's, so a 256-token chunk always fits.
-_PROSE_TOKENIZER_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+# The prose tokenizer is the embedder's own (bge-m3, see the ChromaDB store),
+# so a chunk's size means the same to the chunker and the embedder. 256
+# tokens is the size the retrieval study chose; passed explicitly so docling
+# does not fetch the config to read it.
+_PROSE_TOKENIZER_MODEL = "BAAI/bge-m3"
 _PROSE_TOKENIZER_MAX_TOKENS = 256
 
 
@@ -181,7 +180,7 @@ def _build_hybrid_chunker(heuristic: bool):
     Two tokenizers, picked by content kind:
 
     - ``heuristic=False`` (prose: PDF/DOCX/HTML/...) — the
-      ``all-MiniLM-L6-v2`` tokenizer, from the local HF cache when it is warm.
+      ``bge-m3`` tokenizer, from the local HF cache when it is warm.
       Accurate token sizing, so no chunk gets silently truncated at embed time.
       Wedge-safe here because only a single multi-megabyte *table* item is
       pathologically slow to tokenise, and prose documents don't contain one.

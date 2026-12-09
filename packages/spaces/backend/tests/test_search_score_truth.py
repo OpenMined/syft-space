@@ -11,6 +11,7 @@ from syft_space.components.shared.search_types import SearchContext, SearchParam
 from syft_space.components.vector_stores.chromadb_local import (
     chromadb_vector_store as store_module,
 )
+from syft_space.components.vector_stores.chromadb_local import hybrid
 from syft_space.components.vector_stores.chromadb_local.chromadb_vector_store import (
     ChromaDBLocalVectorStore,
 )
@@ -62,12 +63,16 @@ def test_chroma_score_is_one_minus_half_distance():
     assert [d.similarity_score for d in docs] == [1.0, 0.5]
 
 
-async def test_chroma_search_asks_for_limit_and_returns_at_most_limit(monkeypatch):
+async def test_chroma_search_asks_for_candidates_and_returns_at_most_limit(
+    monkeypatch,
+):
     # The collection is stubbed; don't require the chromadb package itself.
     monkeypatch.setattr(store_module, "_chromadb_available", lambda: True)
     captured: dict = {}
 
     class _Collection:
+        metadata = {store_module.MODEL_KEY: store_module.EMBEDDING_MODEL}
+
         async def query(self, **kwargs):
             captured.update(kwargs)
             return _results([0.1] * kwargs["n_results"])
@@ -81,7 +86,7 @@ async def test_chroma_search_asks_for_limit_and_returns_at_most_limit(monkeypatc
 
     store = _store()
     store.config = SimpleNamespace(collection_name="docs")
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
 
     async def _client():
         return _Client()
@@ -93,5 +98,6 @@ async def test_chroma_search_asks_for_limit_and_returns_at_most_limit(monkeypatc
         ctx, "q", SearchParameters(similarity_threshold=0.5, limit=5)
     )
 
-    assert captured["n_results"] == 5
+    # The vector branch of hybrid search fetches candidates for the fusion.
+    assert captured["n_results"] == hybrid.candidate_count(5)
     assert len(result.documents) == 5

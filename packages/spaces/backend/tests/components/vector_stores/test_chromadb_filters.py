@@ -146,6 +146,8 @@ def test_not_never_reaches_the_translator():
 
 
 class _Collection:
+    metadata = {store_module.MODEL_KEY: store_module.EMBEDDING_MODEL}
+
     def __init__(self) -> None:
         self.query_kwargs: dict[str, Any] = {}
         self.metadatas: list[dict[str, Any]] = []
@@ -163,7 +165,8 @@ class _Collection:
 
 def _store() -> ChromaDBLocalVectorStore:
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store.config = ChromaDBLocalVectorStore.CONFIG_MODEL(collectionName="c")
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
     return store
 
 

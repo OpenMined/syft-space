@@ -206,7 +206,8 @@ class _Collection:
 
 def _chroma() -> ChromaDBLocalVectorStore:
     store = ChromaDBLocalVectorStore.__new__(ChromaDBLocalVectorStore)
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store.config = ChromaDBLocalVectorStore.CONFIG_MODEL(collectionName="c")
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
     return store
 
 

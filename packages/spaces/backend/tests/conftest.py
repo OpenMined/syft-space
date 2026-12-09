@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
 from sqlmodel import SQLModel
 
@@ -36,6 +37,14 @@ async def _clear_client_cache():
     """Cached clients bind to the loop that built them; each test gets a new one."""
     yield
     await client_cache.close_all()
+
+
+@pytest.fixture(autouse=True)
+def _sparse_index_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sparse indexes go to the test's own folder, never the Space home."""
+    from syft_space.components.vector_stores.chromadb_local import sparse_index
+
+    monkeypatch.setattr(sparse_index, "SPARSE_BASE_DIR", tmp_path / "sparse")
 
 
 # ============== Databases ==============

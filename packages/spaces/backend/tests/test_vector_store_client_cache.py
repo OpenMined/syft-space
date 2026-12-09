@@ -271,7 +271,7 @@ def test_chromadb_embedding_model_is_built_once_per_process(monkeypatch):
     monkeypatch.setattr(chroma_module, "_import_embedding_fn", lambda: FakeEmbeddingFn)
     monkeypatch.setattr(ChromaDBLocalVectorStore, "_embedding_fn", None)
 
-    ChromaDBLocalVectorStore({"collectionName": "a"})._generate_embeddings(["x"])
-    ChromaDBLocalVectorStore({"collectionName": "b"})._generate_embeddings(["y"])
+    ChromaDBLocalVectorStore({"collectionName": "a"})._encode(["x"])
+    ChromaDBLocalVectorStore({"collectionName": "b"})._encode(["y"])
 
     assert built == 1

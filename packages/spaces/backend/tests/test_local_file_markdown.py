@@ -187,6 +187,8 @@ class _BodyEchoBackend:
 
 
 class _FakeCollection:
+    metadata = {chroma_module.MODEL_KEY: chroma_module.EMBEDDING_MODEL}
+
     def __init__(self):
         self.documents: list[str] = []
         self.metadatas: list[dict[str, Any]] = []
@@ -203,7 +205,7 @@ class _FakeClient:
     def __init__(self, collection):
         self._collection = collection
 
-    async def get_or_create_collection(self, name, configuration=None):
+    async def get_or_create_collection(self, name, configuration=None, metadata=None):
         return self._collection
 
 
@@ -223,7 +225,7 @@ async def _ingest(file: IngestFile) -> _FakeCollection:
     )
     store.config = SimpleNamespace(collection_name="col")
     store._document_chunker = DocumentChunker()
-    store._generate_embeddings = lambda texts: [[0.0] for _ in texts]
+    store._encode = lambda texts: ([[0.0] for _ in texts], [{} for _ in texts])
 
     async def get_client():
         return _FakeClient(collection)
