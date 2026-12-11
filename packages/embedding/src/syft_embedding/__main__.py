@@ -1,16 +1,12 @@
-"""``python -m syft_embedding``: run the service with the environment's settings."""
+"""``python -m syft_embedding``: the ``syft-embedding`` command."""
 
 from __future__ import annotations
 
-import uvicorn
-
-from syft_embedding.api import create_app
-from syft_embedding.config import Settings
+from syft_embedding.cli import app
 
 
 def main() -> None:
-    settings = Settings()
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    app()
 
 
 if __name__ == "__main__":

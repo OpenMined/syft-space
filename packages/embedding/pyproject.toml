@@ -9,11 +9,17 @@ dependencies = [
     "loguru>=0.7.3",
     "pydantic>=2.13.5",
     "pydantic-settings>=2.15.0",
+    "typer>=0.27.2",
     "uvicorn[standard]>=0.53.0",
 ]
 
 [project.scripts]
 syft-embedding = "syft_embedding.__main__:main"
+
+[project.optional-dependencies]
+local = [
+    "sentence-transformers>=6.3.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.9,<0.13.0"]

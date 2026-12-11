@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from enum import StrEnum
+from pathlib import Path
 
 from loguru import logger
 
@@ -93,13 +94,21 @@ class EmbeddingService:
         self._require_ready()
         return [self._backend.info]
 
+    def tokenizer_file(self, name: str, model: str | None = None) -> Path | None:
+        """A tokenizer file of the served model, or None if it has no such file."""
+        self._require_ready()
+        self._require_served(model)
+        return self._backend.tokenizer_file(name)
+
     async def embed(
-        self, model: str, texts: list[str], input_type: InputType
+        self,
+        model: str,
+        texts: list[str],
+        input_type: InputType,
+        truncate: bool = False,
     ) -> EmbedResult:
         self._require_ready()
-        served = self._backend.info.id
-        if model != served:
-            raise ModelNotServedError(model, served)
+        self._require_served(model)
         if not texts:
             raise InvalidInputError("input is empty")
         if len(texts) > MAX_INPUTS:
@@ -109,7 +118,12 @@ class EmbeddingService:
         for index, text in enumerate(texts):
             if not text:
                 raise InvalidInputError(f"input {index} is an empty string")
-        return await self._backend.embed(texts, input_type)
+        return await self._backend.embed(texts, input_type, truncate)
+
+    def _require_served(self, model: str | None) -> None:
+        served = self._backend.info.id
+        if model is not None and model != served:
+            raise ModelNotServedError(model, served)
 
     def _require_ready(self) -> None:
         if self._state is ServiceState.LOADING:

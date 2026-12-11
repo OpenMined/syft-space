@@ -7,12 +7,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from syft_embedding.backend import Backend, InputTooLongError
 from syft_embedding.backends import build_backend
 from syft_embedding.config import Settings
 from syft_embedding.schemas import (
+    CatalogResponse,
     EmbeddingItem,
     EmbeddingRequest,
     EmbeddingResponse,
@@ -21,7 +22,6 @@ from syft_embedding.schemas import (
     HealthResponse,
     InfoResponse,
     ModelOut,
-    TokenizerOut,
     Usage,
 )
 from syft_embedding.service import (
@@ -102,7 +102,9 @@ def create_app(
     @app.post("/v1/embeddings", response_model=EmbeddingResponse)
     async def embeddings(request: EmbeddingRequest) -> EmbeddingResponse:
         texts = [request.input] if isinstance(request.input, str) else request.input
-        result = await service.embed(request.model, texts, request.input_type)
+        result = await service.embed(
+            request.model, texts, request.input_type, request.truncate
+        )
         return EmbeddingResponse(
             data=[
                 EmbeddingItem(index=index, embedding=vector)
@@ -117,19 +119,26 @@ def create_app(
 
     @app.get("/info", response_model=InfoResponse)
     async def info() -> InfoResponse:
-        return InfoResponse(
-            data=[
-                ModelOut(
-                    id=model.id,
-                    dimension=model.dimension,
-                    max_tokens=model.max_tokens,
-                    tokenizer=TokenizerOut(
-                        kind=model.tokenizer.kind, id=model.tokenizer.id
-                    ),
-                )
-                for model in service.models()
-            ]
-        )
+        return InfoResponse(data=[ModelOut.of(model) for model in service.models()])
+
+    @app.get("/catalog", response_model=CatalogResponse)
+    async def catalog() -> CatalogResponse:
+        # Static, so it answers while the model is still loading.
+        return CatalogResponse.built_in()
+
+    @app.get("/tokenizer/{name}")
+    async def tokenizer_file(name: str, model: str | None = None) -> Response:
+        # ``name`` is looked up among the files /info lists, never used as a path.
+        path = service.tokenizer_file(name, model)
+        if path is None:
+            return _error(
+                404,
+                f"the served model has no tokenizer file {name!r}",
+                "invalid_request_error",
+                "tokenizer_file_not_found",
+                "name",
+            )
+        return FileResponse(path, filename=name)
 
     @app.get("/health", response_model=HealthResponse)
     async def health() -> JSONResponse:
