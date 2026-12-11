@@ -11,9 +11,11 @@ import math
 import os
 
 import pytest
+from loguru import logger
 
 from syft_embedding.backend import InputTooLongError, InputType
 from syft_embedding.backends.local import LocalBackend
+from syft_embedding.catalog import BUILT_IN, BuiltInModel
 from syft_embedding.config import BackendKind, Settings
 
 pytestmark = pytest.mark.skipif(
@@ -38,6 +40,30 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / math.sqrt(sum(x * x for x in a) * sum(y * y for y in b))
 
 
+@pytest.mark.parametrize("listed", BUILT_IN, ids=lambda model: model.id)
+def test_a_built_in_model_is_what_the_catalog_says(listed: BuiltInModel) -> None:
+    warnings: list[str] = []
+    sink = logger.add(warnings.append, level="WARNING")
+    try:
+        info = _loaded(listed.id).info
+    finally:
+        logger.remove(sink)
+    assert (info.dimension, info.max_tokens) == (listed.dimension, listed.max_tokens)
+    assert not warnings
+
+
+def test_a_model_outside_the_catalog_runs_with_a_warning() -> None:
+    warnings: list[str] = []
+    sink = logger.add(warnings.append, level="WARNING")
+    try:
+        backend = _loaded("sentence-transformers/paraphrase-MiniLM-L3-v2")
+    finally:
+        logger.remove(sink)
+    assert any("not a built-in model" in line for line in warnings)
+    result = asyncio.run(backend.embed(["hello"], InputType.QUERY))
+    assert len(result.vectors[0]) == backend.info.dimension == 384
+
+
 def test_minilm_reports_what_it_is() -> None:
     backend = _loaded(MINILM)
     info = backend.info
@@ -53,7 +79,9 @@ def test_minilm_reports_what_it_is() -> None:
 
 def test_e5_applies_the_query_and_passage_prefixes() -> None:
     backend = _loaded(E5)
-    assert (backend.info.dimension, backend.info.max_tokens) == (384, 512 - 2 - 3 - 1)
+    info = backend.info
+    assert (info.dimension, info.max_tokens) == (384, 512 - 2 - 3 - 1)
+    assert (info.query_prefix, info.document_prefix) == ("query: ", "passage: ")
 
     text = "Um das Passwort zurückzusetzen, öffnen Sie die Einstellungen."
     as_document = asyncio.run(backend.embed([text], InputType.DOCUMENT)).vectors[0]

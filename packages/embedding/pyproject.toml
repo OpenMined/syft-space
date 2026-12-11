@@ -9,6 +9,7 @@ dependencies = [
     "loguru>=0.7.3",
     "pydantic>=2.13.5",
     "pydantic-settings>=2.15.0",
+    "typer>=0.27.2",
     "uvicorn[standard]>=0.53.0",
 ]
 

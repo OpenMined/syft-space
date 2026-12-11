@@ -22,5 +22,5 @@ def build_backend(settings: Settings) -> Backend:
         return LocalBackend(settings)
     raise NotImplementedError(
         f"the {settings.backend.value!r} backend is not built yet; "
-        "set SYFT_EMBEDDING_BACKEND=fake"
+        "use the local or the fake backend"
     )

@@ -79,8 +79,31 @@ def test_info_lists_the_one_served_model(client: TestClient) -> None:
                 "dimension": 8,
                 "max_tokens": 512,
                 "tokenizer": {"kind": "heuristic", "id": "chars-div-4", "files": []},
+                "query_prefix": "",
+                "document_prefix": "",
             }
         ],
+    }
+
+
+def test_catalog_lists_the_built_in_models(client: TestClient) -> None:
+    response = client.get("/catalog")
+    assert response.status_code == 200
+    body = response.json()
+    assert [model["id"] for model in body["data"]] == [
+        "sentence-transformers/all-MiniLM-L6-v2",
+        "intfloat/multilingual-e5-small",
+    ]
+    assert body["data"][1] == {
+        "object": "model",
+        "id": "intfloat/multilingual-e5-small",
+        "dimension": 384,
+        "max_tokens": 506,
+        "multilingual": True,
+        "size_mb": 470,
+        "license": "mit",
+        "query_prefix": "query: ",
+        "document_prefix": "passage: ",
     }
 
 
@@ -224,6 +247,8 @@ def test_nothing_is_served_while_the_model_loads() -> None:
         health = client.get("/health")
         assert health.status_code == 503
         assert health.json() == {"status": "loading"}
+        # The catalog is static, so it does not wait for the model.
+        assert client.get("/catalog").status_code == 200
 
         for response in (
             client.get("/info"),
@@ -280,7 +305,7 @@ def test_an_empty_variable_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("SYFT_EMBEDDING_MODEL", "")
     monkeypatch.setenv("SYFT_EMBEDDING_QUERY_PREFIX", "")
     settings = Settings()
-    assert settings.device is None
+    assert settings.device == "cpu"
     assert settings.model is None
     # An empty prefix is a choice: no prefix.
     assert settings.query_prefix == ""

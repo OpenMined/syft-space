@@ -13,6 +13,7 @@ from syft_embedding.backend import Backend, InputTooLongError
 from syft_embedding.backends import build_backend
 from syft_embedding.config import Settings
 from syft_embedding.schemas import (
+    CatalogResponse,
     EmbeddingItem,
     EmbeddingRequest,
     EmbeddingResponse,
@@ -21,7 +22,6 @@ from syft_embedding.schemas import (
     HealthResponse,
     InfoResponse,
     ModelOut,
-    TokenizerOut,
     Usage,
 )
 from syft_embedding.service import (
@@ -119,21 +119,12 @@ def create_app(
 
     @app.get("/info", response_model=InfoResponse)
     async def info() -> InfoResponse:
-        return InfoResponse(
-            data=[
-                ModelOut(
-                    id=model.id,
-                    dimension=model.dimension,
-                    max_tokens=model.max_tokens,
-                    tokenizer=TokenizerOut(
-                        kind=model.tokenizer.kind,
-                        id=model.tokenizer.id,
-                        files=list(model.tokenizer.files),
-                    ),
-                )
-                for model in service.models()
-            ]
-        )
+        return InfoResponse(data=[ModelOut.of(model) for model in service.models()])
+
+    @app.get("/catalog", response_model=CatalogResponse)
+    async def catalog() -> CatalogResponse:
+        # Static, so it answers while the model is still loading.
+        return CatalogResponse.built_in()
 
     @app.get("/tokenizer/{name}")
     async def tokenizer_file(name: str, model: str | None = None) -> Response:

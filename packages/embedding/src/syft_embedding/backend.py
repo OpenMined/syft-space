@@ -39,6 +39,9 @@ class ModelInfo:
     # special tokens. What the model adds itself is already taken off.
     max_tokens: int
     tokenizer: TokenizerInfo
+    # What the service puts in front of a query and a document; "" for nothing.
+    query_prefix: str = ""
+    document_prefix: str = ""
 
 
 @dataclass(frozen=True)
