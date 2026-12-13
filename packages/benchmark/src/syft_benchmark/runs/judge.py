@@ -325,6 +325,12 @@ every one of them that the question does not already state. A fact, or the \
 part of a fact, that the question itself states counts as stated: the answer \
 need not repeat what it was told.
 - If the model refused to answer or said it does not know, mark it incorrect.
+- Precision counts. A range where the expected answer gives one number is \
+incorrect, even when the range includes it ("85-90%" for "90%"). A single year \
+or a part of the period where the expected answer gives a period is incorrect \
+("2021" for "2021-2024"). Neither is a false claim when the expected number \
+lies in the range or the year lies in the period. A hedge on the same figure \
+("about 90%") is fine.
 - For multiple choice the model must pick the same option as the expected \
 answer.
 - The source may contain an error (a typo, a date that does not match its \

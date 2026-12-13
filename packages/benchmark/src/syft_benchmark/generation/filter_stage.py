@@ -39,6 +39,7 @@ from syft_benchmark.generation import cohort as cohorts
 from syft_benchmark.generation import decisions
 from syft_benchmark.generation.article_dates import header_words
 from syft_benchmark.generation.control import (
+    ArticleText,
     Gate,
     Retriever,
     gate_answerable,
@@ -159,6 +160,7 @@ def _screen_pair(
     gate: Retriever | None,
     conf: Settings,
     judge: Provider,
+    articles: ArticleText | None = None,
 ) -> tuple[PairStatus, StatusReason | None, str, dict[str, Any]]:
     """The verdict on one pending pair, why, and what to fold into its ``meta``.
 
@@ -225,7 +227,15 @@ def _screen_pair(
             judge=judge,
         )
     else:
-        outcome = gate_unanswerable(row.question, gate, settings=conf, judge=judge)
+        try:
+            # The answer may sit in a part of the article retrieval missed.
+            article = articles(row.doc_id) if articles else ""
+        except Exception as exc:  # noqa: BLE001 - the index may be unreachable
+            outcome = Gate(False, f"source article unreadable: {exc}", checked=False)
+        else:
+            outcome = gate_unanswerable(
+                row.question, gate, settings=conf, judge=judge, article=article
+            )
     reason = (
         StatusReason.CORPUS_CONTRADICTION
         if outcome.contradicted
@@ -308,8 +318,11 @@ class Screening:
         slots: ModelSlots | None = None,
         on_verdict: Callable[[], None] | None = None,
         job_id: str = "",
+        articles: ArticleText | None = None,
     ) -> None:
         self.conf = conf
+        # The trap gate reads the whole source article through it.
+        self.articles = articles
         # Every decision is stamped with this job (meta.screening); empty — none.
         self.job_id = job_id
         self.on_verdict = on_verdict
@@ -509,7 +522,7 @@ class Screening:
         if spec.is_control:
             with self.slots.hold(urgent=True):
                 status, reason, note, meta = _screen_pair(
-                    row, spec, self.retrieve, self.conf, self.judge
+                    row, spec, self.retrieve, self.conf, self.judge, self.articles
                 )
             asked = self.web_on and checks_control(row)
             if asked and status is PairStatus.ACTIVE:
@@ -682,6 +695,7 @@ def filter_pending(
     recheck_docs: Collection[str] | None = None,
     job_id: str = "",
     documents: Collection[str] | None = None,
+    articles: ArticleText | None = None,
 ) -> FilterSummary:
     """Screen this node's pending pairs, deciding active or rejected.
 
@@ -704,6 +718,8 @@ def filter_pending(
             None — no limit
         job_id: The job every decision is stamped with; empty — none
         documents: Screen only these documents' pending pairs; None — all
+        articles: A source article's whole text by its id, for the trap gate;
+            None — the gate reads only what retrieval finds
 
     Returns:
         A summary of what was screened and how it came out
@@ -719,7 +735,12 @@ def filter_pending(
     """
     conf = settings or get_settings()
     screening = Screening(
-        space.key, conf, retrieve=retrieve, should_stop=should_stop, job_id=job_id
+        space.key,
+        conf,
+        retrieve=retrieve,
+        should_stop=should_stop,
+        job_id=job_id,
+        articles=articles,
     )
     width = max(1, conf.concurrency)
     rows = _pending_rows(space.key, conf, generator, cohort, limit, documents)

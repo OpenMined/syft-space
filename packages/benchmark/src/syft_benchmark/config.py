@@ -15,6 +15,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -469,6 +470,33 @@ def search_domains(values: list[str]) -> list[str]:
             raise ValueError(f"{value!r} is not a domain")
         out.add(domain)
     return sorted(out)
+
+
+def url_sections(values: list[str]) -> list[str]:
+    """URL path sections as ``excluded_url_sections`` keeps them: the path
+    only, lower case, between slashes ("/opinion/"), sorted, no repeats. A
+    whole address is cut to its path ("https://x.com/opinion" -> "/opinion/")."""
+    out: set[str] = set()
+    for value in values:
+        raw = value.strip().lower()
+        if "://" in raw:
+            raw = urlparse(raw).path
+        parts = [part for part in raw.split("/") if part]
+        if not parts:
+            continue
+        if any(not re.fullmatch(r"[\w.~%+-]+", part) for part in parts):
+            raise ValueError(f"{value!r} is not a URL path section")
+        out.add("/" + "/".join(parts) + "/")
+    return sorted(out)
+
+
+def excluded_section(url: str, sections: list[str]) -> str:
+    """The section of ``sections`` the address's path starts with; "" — none."""
+    if not url or not sections:
+        return ""
+    path = urlparse(url.strip()).path.lower()
+    path = path if path.endswith("/") else f"{path}/"
+    return next((section for section in sections if path.startswith(section)), "")
 
 
 class Settings(BaseSettings):
@@ -1034,6 +1062,18 @@ class Settings(BaseSettings):
             "to BUILD items from, but does not take those already built out of the set"
         ),
     )
+    # Fixed when a launch starts (``rotation.pin_window``), never stored.
+    document_window_end: datetime | None = Field(
+        default=None,
+        description="Where the freshness window ends: the launch moment. None — now",
+    )
+    excluded_url_sections: list[str] = Field(
+        default_factory=list,
+        description=(
+            "URL path sections whose articles no question is written from, "
+            'matched at the start of the path ("/opinion/"). Empty — none'
+        ),
+    )
     dataset_max_pairs: int = Field(
         default=0,
         ge=0,
@@ -1097,6 +1137,11 @@ class Settings(BaseSettings):
     @classmethod
     def _search_domains(cls, value: list[str]) -> list[str]:
         return search_domains(value)
+
+    @field_validator("excluded_url_sections")
+    @classmethod
+    def _url_sections(cls, value: list[str]) -> list[str]:
+        return url_sections(value)
 
     def exa_available(self) -> bool:
         """Whether the exa search engine can be used: its key is set."""
@@ -1325,6 +1370,9 @@ DOCUMENT_FIELDS: frozenset[str] = frozenset(
     {"passages_per_document", "control_max_share", "top_up_passages_per_document"}
 )
 
+# Fixed by the launch itself, never stored.
+LAUNCH_FIELDS: frozenset[str] = frozenset({"document_window_end"})
+
 
 def stored_fields() -> frozenset[str]:
     """The settings the installation's row is allowed to carry."""
@@ -1333,6 +1381,7 @@ def stored_fields() -> frozenset[str]:
         - BOOTSTRAP_FIELDS
         - SECRET_FIELDS
         - DOCUMENT_FIELDS
+        - LAUNCH_FIELDS
     )
 
 

@@ -15,7 +15,9 @@ contradicts that answer (or states the false premise as true): such a
 question is rejected as a contradiction in the corpus.
 
 The gate uses the same retrieval that is measured afterwards: "there is no
-answer" is meaningful only relative to a specific endpoint.
+answer" is meaningful only relative to a specific endpoint. ``gate_unanswerable``
+also reads the whole source article: the writer saw one passage, and the answer
+may be in another part of the same article that retrieval did not return.
 """
 
 from __future__ import annotations
@@ -31,21 +33,25 @@ from syft_benchmark.llm.roles import web_search_for
 # A question in, the texts of the chunks found out. A callable, so generation
 # does not depend on the runs module and the gate is testable offline.
 Retriever = Callable[[str], list[str]]
+# A source document's id in, its whole text out ("" — not in the index).
+ArticleText = Callable[[str], str]
 
 _GATE_SYSTEM = """\
 You check whether a question can be answered from the material found for it.
 
-You are given a question and the fragments a search returned for it. Decide \
-whether ANY fragment states the answer.
+You are given a question, sometimes the whole article it was written from, \
+and the fragments a search returned for it. Decide whether the article or \
+ANY fragment states the answer.
 
-Be strict in one direction only: a fragment that is merely about the same \
-topic does NOT answer the question. The answer must actually be stated.
+Be strict in one direction only: text that is merely about the same topic \
+does NOT answer the question. The answer must actually be stated.
 
 Return ONLY a JSON object, no markdown and no commentary:
-{"answered": false, "where": "", "reasoning": "one short sentence"}
+{"answered": false, "in": "", "where": "", "reasoning": "one short sentence"}
 
-Set "answered" to true only if a fragment states the answer, and put a short \
-quote from it in "where".
+Set "answered" to true only if the article or a fragment states the answer; \
+then set "in" to "article" or "fragment", whichever states it (the article \
+when both do), and put a short quote in "where".
 """
 
 _ANSWERABLE_SYSTEM = """\
@@ -87,6 +93,8 @@ contradicts it, and put a short quote from that fragment in "conflict".
 
 # Fragments beyond this many characters are not shown to the judge.
 _FRAGMENTS_CHARS = 8000
+# Nor is the source article beyond this many.
+_ARTICLE_CHARS = 20000
 
 # The note of a question another found fragment contradicts.
 CONTRADICTION_NOTE = "contradiction in corpus"
@@ -152,14 +160,18 @@ def gate_unanswerable(
     *,
     judge: Provider,
     settings: Settings | None = None,
+    article: str = "",
 ) -> Gate:
-    """Make sure live retrieval does not answer this question.
+    """Make sure neither live retrieval nor the source article answers this
+    question.
 
     Args:
         question: A candidate for the control set
         retrieve: What to search with: question → the texts of the chunks found
         settings: The process's settings
         judge: Who decides; a judge, not the generator
+        article: The whole article the question was written from; empty —
+            only the fragments found are checked
 
     Returns:
         Gate: whether the candidate is fit, and why
@@ -170,12 +182,18 @@ def gate_unanswerable(
     if isinstance(fragments, Gate):
         return fragments
 
-    if not fragments:
+    article = article.strip()
+    if not fragments and not article:
         # Nothing found: unanswerable by this endpoint, no judge needed.
         return Gate(True, "retrieval returned nothing", fragments=0)
 
+    parts = [f"Question:\n{question}"]
+    if article:
+        parts.append(f'Article:\n"""\n{article[:_ARTICLE_CHARS]}\n"""')
     listed = "\n---\n".join(fragments)[:_FRAGMENTS_CHARS]
-    user = f"Question:\n{question}\n\nFragments:\n{listed}\n\nIs it answered?"
+    parts.append(f"Fragments:\n{listed or '(none found)'}")
+    parts.append("Is it answered?")
+    user = "\n\n".join(parts)
     try:
         data, call = _ask(_GATE_SYSTEM, user, conf, judge)
     except LLMError as exc:
@@ -187,15 +205,17 @@ def gate_unanswerable(
     answered = bool(data.get("answered", False))
     if answered:
         where = str(data.get("where", ""))[:200]
+        found = "the source article" if data.get("in") == "article" else "retrieval"
         return Gate(
             False,
-            f"retrieval answers the question: {where}",
+            f"{found} answers the question: {where}",
             len(fragments),
             call=call,
         )
+    checked = " or the source article" if article else ""
     return Gate(
         True,
-        f"retrieval does not answer ({len(fragments)} chunks)",
+        f"retrieval{checked} does not answer ({len(fragments)} chunks)",
         len(fragments),
         call=call,
     )

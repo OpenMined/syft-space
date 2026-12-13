@@ -19,6 +19,7 @@ from loguru import logger
 from syft_benchmark.config import Settings, SpaceConfig, get_settings
 from syft_benchmark.db import QaPair
 from syft_benchmark.generation.article_dates import format_header
+from syft_benchmark.retrieval.archive_search import CHUNK_ID, chunk_ranks
 from syft_benchmark.runs.judge import ERROR_PREFIX
 
 # The answer ceiling when only the retrieval is needed. On a `both` endpoint a
@@ -205,6 +206,10 @@ def check_retrieval(
         "retrieved": [
             {
                 "file_name": (doc.get("metadata") or {}).get("file_name", ""),
+                # The Space's chunk id; with the hybrid ranks below, what the
+                # run's archive search record is read from.
+                CHUNK_ID: str(doc.get("document_id") or ""),
+                **chunk_ranks(doc.get("metadata") or {}),
                 # The article header arm C shows above the chunk; "" — none known.
                 "header": fragment_header(doc.get("metadata") or {}),
                 "score": round(float(doc.get("similarity_score") or 0), 3),

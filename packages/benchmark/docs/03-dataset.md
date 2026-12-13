@@ -30,6 +30,7 @@ uv run syft-benchmark generate docs --new-cohort -p 1m    # a one-off rebuild
 | --- | --- | --- |
 | `dataset_mode` | `incremental` | How the set behaves over time |
 | `document_window_days` | `0` | Freshness window in days; `0` — the whole corpus |
+| `excluded_url_sections` | `[]` | URL path sections (`/opinion/`) whose articles no question is written from, matched at the start of the path; per target |
 | `dataset_max_pairs` | `0` | Cap on active items; `0` — no cap |
 | `top_up_max_usd` | `5.0` | USD a build may spend on the top-up ([02-generation.md](02-generation.md#the-pipeline)); `0` — no top-up |
 
@@ -50,7 +51,9 @@ material; a rebuild pays for the whole set again.
 | `30` | 30 (a bare number is days) |
 | `0` | no window |
 
-Counted back from now, not from midnight. An unreadable period is an error.
+Counted back from now, not from midnight. A launch fixes its window when it
+starts and records it in the job's `window_from` / `window_to`. An unreadable
+period is an error.
 
 How the window applies:
 

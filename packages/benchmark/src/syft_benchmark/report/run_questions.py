@@ -39,6 +39,7 @@ from syft_benchmark.report.counted import (
 from syft_benchmark.report.job_params import SETTINGS_SNAPSHOT
 from syft_benchmark.report.run_view import ALONE, ARM_OF, GROUPS, WITH
 from syft_benchmark.report.search_pages import finds_article, queries_in, queries_of
+from syft_benchmark.retrieval.answer_hit import answer_shown, holds_answer
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.result_views import behavior_of
 
@@ -232,7 +233,9 @@ def _context_docs(run: Run) -> int | None:
     return int(value) if isinstance(value, int) else None
 
 
-def _retrieval(result: Result, run: Run) -> dict[str, Any]:
+def _retrieval(
+    result: Result, run: Run, meta: dict[str, Any] | None = None
+) -> dict[str, Any]:
     shown = shown_of(
         result.retrieval_hit,
         result.retrieval_rank,
@@ -246,6 +249,18 @@ def _retrieval(result: Result, run: Run) -> dict[str, Any]:
         "shown": shown.value,
         "shown_assumed": shown.assumed,
         "context_docs": _context_docs(run),
+        # The chunks in the prompt hold the answer passages, not only some
+        # chunk of the article; None — no answer evidence or no retrieval.
+        "answer_shown": (
+            answer_shown(
+                meta,
+                result.retrieved,
+                context_docs=_context_docs(run),
+                context_source=run.context_source,
+            )
+            if result.retrieval_hit is not None
+            else None
+        ),
     }
 
 
@@ -289,6 +304,7 @@ def _arm(
     panel: Sequence[str],
     article_url: str = "",
     mirrors: Sequence[str] = (),
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     by_block: dict[str, list[Result]] = defaultdict(list)
     run_of: dict[str, Run] = {}
@@ -328,7 +344,9 @@ def _arm(
             if override is not None
             else None
         ),
-        "retrieval": (_retrieval(counted, run_of[counted.id]) if arm == WITH else None),
+        "retrieval": (
+            _retrieval(counted, run_of[counted.id], meta) if arm == WITH else None
+        ),
         "denial": _denial(block_extra(EvalBlock.DENIAL_LOOP.value)),
         "repeats": _repeats(block_extra(EvalBlock.MONTE_CARLO.value)),
         # Web search evidence of the counted answer; empty where it did not search.
@@ -455,7 +473,7 @@ def question_detail(
         "context": pair.context,
         "arms": {
             ALONE: _arm(rows, ALONE, panel, article_url, mirrors),
-            WITH: _arm(rows, WITH, panel, article_url, mirrors),
+            WITH: _arm(rows, WITH, panel, article_url, mirrors, pair.meta),
         },
         "judges": judge_rows,
         "judges_agreed": agreed,
@@ -635,13 +653,18 @@ def fragments(
         }
     if pair.file_name and pair.document_title:
         titles[pair.file_name] = pair.document_title
+    answers = holds_answer(pair.meta, docs)
     return [
         {
             "file_name": str(doc.get("file_name") or ""),
             "document_title": titles.get(str(doc.get("file_name") or ""), ""),
             "score": float(doc.get("score") or 0.0),
             "content": str(doc.get("content") or ""),
+            # The first chunk of the source article found; it need not hold
+            # the answer.
             "is_source": counted.retrieval_rank == position,
+            # The chunk holds a passage of the gold answer, whatever its article.
+            "has_answer": answers[position - 1],
         }
         for position, doc in enumerate(docs, start=1)
     ]

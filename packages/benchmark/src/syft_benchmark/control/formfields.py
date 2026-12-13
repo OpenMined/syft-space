@@ -90,6 +90,7 @@ GROUPS: dict[str, FieldGroup] = {
     # --- the node probe
     "dataset_mode": FieldGroup.DATASET,
     "document_window_days": FieldGroup.DATASET,
+    "excluded_url_sections": FieldGroup.DATASET,
     "dataset_max_pairs": FieldGroup.DATASET,
     "top_up_max_usd": FieldGroup.DATASET,
     "disabled_generators": FieldGroup.DATASET,

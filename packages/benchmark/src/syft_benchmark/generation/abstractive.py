@@ -10,14 +10,17 @@ from __future__ import annotations
 import random
 from typing import Any
 
+from syft_benchmark.generation.fact_words import content_words
 from syft_benchmark.generation.pair import Dropped, Pair
 from syft_benchmark.generation.quality import reject_reason
 from syft_benchmark.generation.shuffle import seed_of, shuffle_options
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
+    PERIOD_RULE,
     TIGHT_ANSWER_RULE,
 )
 
@@ -41,17 +44,22 @@ subject of a statement.
   - The lie must change a SPECIFIC detail — a number, name, setting, outcome \
 or causal relation — so that someone who actually read the source catches it, \
 while someone guessing does not.
-  - The false statement must change a detail only this story reports, so the \
-web can't catch it.
-  - All three statements must sound equally plausible to a reader who has NOT \
-seen the fragment.
-  - Build each question on a fact that only this story reports: its own \
-figures, named sources, quotes or inside details. Avoid facts that other \
-outlets also covered or that are general background.
+  - Change a detail only this story reports, so that neither \
+the web nor common knowledge catches it: to a well-informed reader who has \
+NOT seen the fragment all three statements sound equally plausible.
+  - Pick three DIFFERENT facts first, then change one detail of one of them \
+to make the lie. Neither true statement may tell the fact the lie is built \
+on: not the same event on another date, the same figure with another value, \
+the same person in another role, nor the same claim reversed. Side by side \
+such a pair gives the lie away: "The ad hoc team of the People's \
+Consultative Assembly had until Dec 7, 2026 to set the rules" true, "... \
+until Dec 9, 2026" the lie. No two statements may contradict each other.
+  - {NEWS_RULE}
   - {OWN_JOURNALISM_RULE}
   - {NO_BYLINE_RULE}
   - {ATTRIBUTION_RULE}
   - {ANCHOR_RULE}
+  - {PERIOD_RULE}
   - Write in the SAME language as the fragment.
 
 Respond with ONLY a JSON array of 3 objects. No markdown, no commentary.
@@ -86,12 +94,11 @@ for states every hop fact.
 elsewhere]?"
       * Bridge reasoning: cause -> intermediate step -> effect, asking for \
 the step or the effect
-  - Build each question on a fact that only this story reports: its own \
-figures, named sources, quotes or inside details. Avoid facts that other \
-outlets also covered or that are general background.
+  - {NEWS_RULE}
   - {OWN_JOURNALISM_RULE}
   - {NO_BYLINE_RULE}
   - {ATTRIBUTION_RULE}
+  - {PERIOD_RULE}
   - Answers: 1-3 sentences, fully grounded in the document. \
 {TIGHT_ANSWER_RULE}
   - {ANCHOR_RULE}
@@ -175,6 +182,31 @@ def _letter(index: int) -> str:
     return chr(ord("A") + index)
 
 
+# The drop reason of a lie that retells a true statement's fact.
+LIE_PAIRED = "the lie retells a true statement with one detail changed"
+# Share of the smaller statement's own words (less those all three share)
+# the lie and a true statement may have in common: from it on they tell one
+# fact two ways, and the choice narrows to the two. In 1,376 items of Tempo,
+# la diaria and The Atlantic (11.11–12.12) two true statements reached it in 7.
+MAX_PAIR_SHARE = 0.5
+
+
+def paired_truth(texts: list[str], lie_index: int) -> int | None:
+    """The true statement the lie retells with a detail changed; None — none."""
+    words = [content_words(text) for text in texts]
+    # Words all three share are the item's common subject or attribution.
+    common = frozenset.intersection(*words)
+    own = [w - common for w in words]
+    lie = own[lie_index]
+    for index, truth in enumerate(own):
+        if index == lie_index:
+            continue
+        smaller = min(len(lie), len(truth))
+        if not smaller or len(lie & truth) / smaller >= MAX_PAIR_SHARE:
+            return index
+    return None
+
+
 def _ttil_draft(reason: str, texts: list[str], lie: str = "") -> Dropped:
     """A dropped "two truths, one lie" draft: its statements as written."""
     listed = "\n".join(f"  {_letter(i)}) {t}" for i, t in enumerate(texts))
@@ -202,6 +234,9 @@ def clean_ttil(
     lie_index = lies[0]
     # Read before the shuffle moves the lie to another index.
     lie_detail = str(statements[lie_index].get("source_detail") or "")
+
+    if paired_truth(texts, lie_index) is not None:
+        return [], [_ttil_draft(LIE_PAIRED, texts, texts[lie_index])]
 
     # A statement must be just as readable out of context as a question.
     for text in texts:

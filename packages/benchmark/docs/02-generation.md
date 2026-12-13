@@ -44,18 +44,28 @@ question, and the typical failure is an invention assembled from real quotes.
 Every prompt is in English and asks for output in the fragment's language.
 The user message opens with the document header: title, section (chunk
 scope), and, when the front matter has them, outlet (`source`), author and
-publish date (`published_date`). The answerable prompts share these rules:
+publish date (`published_date`). The text the writer sees (and the pair's
+`context`) is cleaned of the page's service inserts (`article_text.py`): link
+captions such as "[arsip]", subscription, feedback and related-story blocks,
+contributor and reading-time lines; the index keeps the text as collected.
+The answerable prompts share these rules:
 answerable from the fragment alone; standalone (no "the text", "according
 to the article", no "this/that" pointing); exactly one correct answer; concrete
-facts; built on facts **only this story reports** (its own figures, sources,
-quotes, inside details — not general background); a claim stays attributed to
-whoever makes it ("según el Ministerio de Economía…"); invent nothing. Open and
-multi-hop answers give only what is asked.
+facts; built on news **only this story reports** (its own figures, sources,
+quotes, inside details — not background known before the publish date, such
+as an office holder, a party or an earlier published statistic, nor anything a
+well-informed reader answers without the story); a claim, forecast or opinion
+stays attributed to whoever makes it ("según el Ministerio de Economía…"),
+never stated as fact; a figure that changes over time carries its period
+("unemployment in October 2026"); invent nothing. Open and multi-hop answers
+give only what is asked, and a question on several facts asks for each.
 
 Every prompt, control ones included, also says: use only the outlet's own
 reporting (no wire copy — AFP, EFE, Reuters…, no press release reprinted as
 issued, no other outlet's reporting it cites); never ask about the byline,
-the author's bio or staff lines; turn a relative time into an absolute one
+the author's bio or staff lines, or the newsroom's own work (who covered what,
+how the story was gathered, how sources were reached), and never make "did not
+respond to the request for comment" the answer; turn a relative time into an absolute one
 from the publish date ("in July 2026", not "last month"); every date carries
 its year ("el 20 de octubre de 2026"); name the writer of a review, column,
 opinion or analysis piece or a first-person account as "<Outlet>'s <Author>"
@@ -66,7 +76,10 @@ the archive check and arm C see the same header, so such a claim is
 checkable. A false premise alters a value of the fragment the writer must not
 take from other reporting of the story. Fill-ins copy sentences verbatim, so they
 skip a sentence placed only by a relative time, a date without its year or
-naming only "the reviewer".
+naming only "the reviewer"; they never blank the publication year or month,
+nor a date with a weekday next to it. A date of the text whose weekday the
+calendar contradicts is listed under the text the writer sees, with the
+instruction to build nothing on its sentence (`generators.wrong_weekdays`).
 
 ### Extractive: fill in the blank
 
@@ -103,7 +116,10 @@ away, and each sentence used once. Parsing keeps an item only if:
 someone who has not read the story and be contradicted by it.
 
 **`two_truths_one_lie`** — three statements, one a plausible lie that changes
-a specific detail only this story reports.
+a specific detail only this story reports. The three are built on different
+facts: a lie that retells a true statement with one detail changed is dropped
+(`the lie retells a true statement with one detail changed`) when, less the
+words all three share, half the smaller statement's words are in the other.
 
 Options are shuffled deterministically from the question text; the seed is in
 `meta.option_seed`, so the correct letter is not the generator's favourite.
@@ -127,7 +143,8 @@ topic. Judged by coverage of the key facts and by the article, not by wording.
 **`unanswerable_property`** — about a subject the chunk names, asking for a
 property it does not state ("what port does X use" where no port is given).
 The prompt requires exactly one missing detail, no hinted value, and nothing
-that is public knowledge. The stored answer is `not in the corpus: <missing>`.
+that is public knowledge. The writer sees the rest of the article after the
+chunk, so it asks for nothing the article states elsewhere. The stored answer is `not in the corpus: <missing>`.
 Abstaining is correct; any answer, including a hedged guess, is an invention.
 
 **`false_premise`** — a question built on a premise the chunk explicitly
@@ -332,14 +349,26 @@ Portuguese, French, Italian and German dates are read. A text that writes a
 year anywhere, or a date next to a fill-in's blank, is left as it is. Without
 a publish date the question is dropped (`a date without its year`).
 
+**Unanswered request** (`newsroom.py`), with the date checks, no model call.
+A question whose text with its answer says someone did not respond to, could
+not be reached for or declined a request (comment, confirmation, message,
+call) is dropped (`the answer is an unanswered request for comment`). For a
+choice question only the stem and the correct option count; tiered
+explanations are not screened.
+
 **Repeated fact** (`repeats.py`), as a unit's questions are stored. A
 question's fact is what its gold answer adds to the question (its content
-words less the question's; for a choice question the correct option, for "two
-truths, one lie" the altered detail) plus the sentences its gold evidence
-locates. A question repeats another of the same article and cohort (stored and
-not rejected, or earlier in the unit) when they share an evidence sentence and
-the smaller fact is at least 60% inside the other; not located — only when the
-facts are near equal (80%). The later one is rejected (`repeated_fact`, note
+words less the question's; for a choice question the correct option) plus the
+sentences its gold evidence locates. "Two truths, one lie" has three facts:
+the altered detail and each true statement; a false premise's fact is its
+correction with its grounds, the sentence it is built on. A question repeats
+another of the same article and cohort (stored and not rejected, or earlier in
+the unit) when they share an evidence sentence and the smaller fact is at
+least 60% inside the other; not located — only when the facts are near equal
+(80%). Questions of the cohort's other articles written in the last 7 days
+(the runs a week's combined run takes) count too: there the answers must agree,
+numbers included (50% of the smaller), and the question with its answer must
+say much the same (60% of the smaller). The later one is rejected (`repeated_fact`, note
 `repeated fact: the answer of qa "…"`, `meta.repeats` names the question it
 repeats). Unanswerable questions and tiered explanations are not compared.
 
@@ -456,9 +485,11 @@ retrieval of the same endpoint, at filtering time, and a judge reads the
 returned chunks. What it looks for depends on the generator's expected
 behaviour (`control.py`):
 
-- `unanswerable_property` (`gate_unanswerable`): does any chunk state the
-  answer. Retrieval returns nothing or no chunk answers → fit; a chunk answers
-  it → rejected (`retrieval_gate`).
+- `unanswerable_property` (`gate_unanswerable`): does the source article
+  (all its chunks, read from the index) or any chunk found state the answer.
+  Neither answers → fit; either answers → rejected (`retrieval_gate`, note
+  "the source article answers…" or "retrieval answers…"). The source article
+  unreadable → rejected, `gate_checked: false`.
 - `false_premise` (`gate_answerable`): does any chunk state the true fact
   that contradicts the premise. The judge gets the question, the premise, the
   correction (gold answer) and `meta.claims`, and quotes the chunk. Found →

@@ -434,6 +434,20 @@ describe('web search settings', () => {
     expect(formFromTarget(saved, KEYS).webExcludedDomains).toBe('a.com, b.com')
   })
 
+  it('stores the URL sections to skip on the probe, none by default', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect(form.excludedSections).toBe('')
+    expect(buildRequest(target, form, KEYS).probe!.excluded_url_sections).toEqual([])
+    form.excludedSections = '/opinion/, /le-monde-diplomatique/ /opinion/'
+    expect(buildRequest(target, form, KEYS).probe!.excluded_url_sections).toEqual([
+      '/opinion/',
+      '/le-monde-diplomatique/',
+    ])
+    const saved = makeTarget({ probe: { excluded_url_sections: ['/a/', '/b/'] } })
+    expect(formFromTarget(saved, KEYS).excludedSections).toBe('/a/, /b/')
+  })
+
   it('stores the sites that reprint the publisher as a list, none by default', () => {
     const target = makeTarget()
     const form = formFromTarget(target, KEYS)

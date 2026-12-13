@@ -32,6 +32,7 @@ from syft_benchmark.generation import (
     filter_and_rotate,
     generate_for_space,
 )
+from syft_benchmark.generation.rotation import pin_window
 from syft_benchmark.llm import (
     Provider,
     check_perimeter,
@@ -275,6 +276,8 @@ def measure(
         The metrics of all the runs, what failed, and how many items were added
     """
     out = Measured()
+    # One window from the build to the rotation: counted from the launch.
+    conf = pin_window(conf)
     shared = cache if cache is not None else RunCache(enabled=conf.reuse_answers)
     # Before anything is asked: a role pointing outside the perimeter is found
     # here rather than in the third hour of the measurement.

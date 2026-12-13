@@ -44,6 +44,7 @@ from syft_benchmark.config import (
     WebCheckEngine,
     WebSearchEngine,
     search_domains,
+    url_sections,
 )
 from syft_benchmark.llm.catalog import ModelEntry
 
@@ -51,6 +52,8 @@ from syft_benchmark.llm.catalog import ModelEntry
 MAX_RUN_DOCUMENTS = 500
 # The most runs one re-ask names.
 MAX_REASK_JOBS = 1000
+# The most URL sections a node may exclude.
+MAX_EXCLUDED_SECTIONS = 50
 
 
 def csv_param(value: str | None) -> tuple[str, ...]:
@@ -347,6 +350,14 @@ class Probe(Layer):
         ge=0,
         description="The documents' freshness window. Zero — the whole corpus",
     )
+    excluded_url_sections: list[str] | None = Field(
+        default=None,
+        max_length=MAX_EXCLUDED_SECTIONS,
+        description=(
+            'URL path sections ("/opinion/") whose articles no question is '
+            "written from. Empty — none"
+        ),
+    )
     dataset_max_pairs: int | None = Field(
         default=None, ge=0, description="Cap on active items. Zero — no cap"
     )
@@ -394,6 +405,11 @@ class Probe(Layer):
         le=32,
         description="How many requests to keep in flight to the node. Its capacity",
     )
+
+    @field_validator("excluded_url_sections")
+    @classmethod
+    def _url_sections(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else url_sections(value)
 
 
 # The periods runs may be combined over: each divides a day, so a period is

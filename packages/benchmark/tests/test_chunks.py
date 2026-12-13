@@ -49,6 +49,29 @@ def test_collector_header_is_separated_whole() -> None:
     assert body == "# A story\n\nBody text."
 
 
+def test_article_saver_optional_keys_are_separated() -> None:
+    """The article saver writes contributors, kind and reprint_of after method."""
+    raw = (
+        "---\n"
+        'title: "A column"\n'
+        'method: "extension"\n'
+        'contributors: "Jane Roe"\n'
+        'kind: "opinion"\n'
+        'reprint_of: "elDiario.es"\n'
+        "---\n"
+        "\n"
+        "# A column\n"
+        "\n"
+        "Body text."
+    )
+    body, header = strip_header(raw)
+
+    assert header["contributors"] == "Jane Roe"
+    assert header["kind"] == "opinion"
+    assert header["reprint_of"] == "elDiario.es"
+    assert body == "# A column\n\nBody text."
+
+
 def test_unknown_keys_stay_in_the_body() -> None:
     """Ordinary text with a colon is not a header."""
     body, header = strip_header("Conclusion: the hub does not store documents.")

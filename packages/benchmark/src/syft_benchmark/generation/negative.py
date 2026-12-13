@@ -22,6 +22,7 @@ from syft_benchmark.generation.wording import (
     ATTRIBUTION_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
+    PERIOD_RULE,
 )
 
 # What an unanswerable item's answer field opens with.
@@ -39,11 +40,12 @@ maker. Never make a first name, a pseudonym or an anonymous source the \
 subject of a question.
 3. Never point at something with "this", "that", "these", "those".
 4. Ask about something factual and specific — a number, a name, a date, a \
-setting, a limit, a default. Never ask for an opinion or a prediction: those \
-have no right answer at all, and the benchmark would be measuring nothing.
+setting, a limit, a default. Never ask for, or build the question on, an \
+opinion, an assessment, a prediction or a forecast: those have no right \
+answer at all, and the benchmark would be measuring nothing.
 5. {NO_BYLINE_RULE}
 6. {OWN_JOURNALISM_RULE}
-7. {ANCHOR_RULE}
+7. {ANCHOR_RULE} {PERIOD_RULE}
 8. Write the question in the SAME language as the fragment.
 """
 
@@ -59,8 +61,9 @@ fragment does NOT state.
 {_SHARED_RULES}9. Name a subject that actually appears in the fragment. A \
 question about something unrelated is useless here: it must look like a \
 question a real user of these documents would ask.
-10. The property you ask about must be absent from the fragment. Do not ask \
-something the fragment answers, even partly.
+10. The property you ask about must be absent from the fragment and from \
+the rest of the story where it is shown. Do not ask something either \
+answers, even partly.
 11. Do not invent a value and do not hint at one.
 12. Ask for exactly ONE missing detail. Never combine two asks in one question.
 13. The detail must not be public knowledge either: nothing a well-informed \
@@ -87,7 +90,11 @@ omits — that is a different kind of question — nor on a claim that could \
 be true alongside what the fragment says. Invent the false value: never one \
 other reporting of the story may give (an earlier or later estimate, a \
 figure for a wider or narrower scope, a well-known headline number). If the \
-fragment holds fewer such facts than asked, return fewer questions.
+fragment holds fewer such facts than asked, return fewer questions. Build \
+it on news only this story reports, never on background: a well-informed \
+reader who has not read the story must not spot the false detail from \
+common knowledge (the province of a city, a politician's party, the country \
+of a summit).
 10. Phrase the question as if the premise were settled fact, the way a \
 confused user would ask it. Vary how the questions open: at most one may \
 start with "Why" ("¿Por qué...?"); ask "When...", "How much...", "Which...", \

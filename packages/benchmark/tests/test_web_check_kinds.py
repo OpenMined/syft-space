@@ -363,7 +363,7 @@ def test_the_cap_spreads_across_kinds_after_the_check(
         doc_id="d1", title="T", url="", source="", file_name="t.md", chunks=[]
     )
     monkeypatch.setattr(pipeline, "ChromaClient", ChromaStub)
-    monkeypatch.setattr(pipeline, "load_documents", lambda *_: [document])
+    monkeypatch.setattr(pipeline, "load_documents", lambda *_, **__: [document])
 
     report = pipeline.filter_and_rotate(
         _space(),
@@ -434,7 +434,7 @@ def _corpus(monkeypatch: pytest.MonkeyPatch, dates: dict[str, datetime]) -> None
             )
         )
     monkeypatch.setattr(pipeline, "ChromaClient", ChromaStub)
-    monkeypatch.setattr(pipeline, "load_documents", lambda *_: docs)
+    monkeypatch.setattr(pipeline, "load_documents", lambda *_, **__: docs)
 
 
 def test_pairs_already_in_the_set_are_web_checked(
@@ -754,7 +754,7 @@ def test_the_lone_survivor_of_a_kind_keeps_its_place_under_the_cap(
         doc_id="d1", title="T", url="", source="", file_name="t.md", chunks=[]
     )
     monkeypatch.setattr(pipeline, "ChromaClient", ChromaStub)
-    monkeypatch.setattr(pipeline, "load_documents", lambda *_: [document])
+    monkeypatch.setattr(pipeline, "load_documents", lambda *_, **__: [document])
 
     report = pipeline.filter_and_rotate(
         _space(),

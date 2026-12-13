@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from syft_benchmark.config import (
@@ -20,6 +20,7 @@ from syft_benchmark.config import (
 )
 from syft_benchmark.db.models import Job
 from syft_benchmark.db.session import session_scope
+from syft_benchmark.retrieval.archive_search import ARCHIVE_SEARCH
 
 ACTIVE_STATES = (JobState.QUEUED.value, JobState.RUNNING.value)
 
@@ -36,6 +37,10 @@ WEB_CHECK_JUDGE = "web_check_judge"
 MANUAL_PRIORITY = "manual_status_priority"
 # The article window of a pipeline launch (``document_window_days``).
 WINDOW_DAYS = "window_days"
+# Its bounds, ISO: from the launch moment back ``window_days`` days
+# (``rotation.window_bounds``).
+WINDOW_FROM = "window_from"
+WINDOW_TO = "window_to"
 # What the job spent: {spend_before, spend_after, usd, usd_calls, total_usd,
 # by_role} (report API, "Cost and time").
 COST = "cost"
@@ -58,6 +63,7 @@ REASK = "reask"
 PASS_PROBLEMS = "pass_problems"
 SNAPSHOT_KEYS = frozenset(
     {
+        ARCHIVE_SEARCH,
         PASS_PROBLEMS,
         JUDGE_PANEL,
         JUDGE_POLICY,
@@ -66,6 +72,8 @@ SNAPSHOT_KEYS = frozenset(
         WEB_CHECK_JUDGE,
         MANUAL_PRIORITY,
         WINDOW_DAYS,
+        WINDOW_FROM,
+        WINDOW_TO,
         COST,
         GENERATION,
         TIMING,
@@ -91,6 +99,8 @@ HASH_EXCLUDED: frozenset[str] = frozenset(
         "documents",
         "limit",
         "document_window_days",
+        "document_window_end",
+        "excluded_url_sections",
         "dataset_mode",
         "dataset_max_pairs",
         "chunks_per_run",
@@ -168,8 +178,16 @@ def judging_snapshot(settings: Settings) -> dict[str, Any]:
 
 def dataset_snapshot(settings: Settings, *, scoped: bool = False) -> dict[str, Any]:
     """The article window a pipeline launch builds and asks from; none (0) for
-    a document-scoped launch."""
-    return {WINDOW_DAYS: 0 if scoped else settings.document_window_days}
+    a document-scoped launch. Its bounds when the launch pinned its end."""
+    days = 0 if scoped else settings.document_window_days
+    end = settings.document_window_end
+    if not days or end is None:
+        return {WINDOW_DAYS: days}
+    return {
+        WINDOW_DAYS: days,
+        WINDOW_FROM: (end - timedelta(days=days)).isoformat(),
+        WINDOW_TO: end.isoformat(),
+    }
 
 
 def settings_snapshot(settings: Settings) -> dict[str, Any]:

@@ -172,6 +172,7 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
             "Trick questions answered (on its own)",
             "Search found the passage",
             "Passage given to the model",
+            "Answer given to the model",
             "Judges agreed",
         ],
         [
@@ -183,6 +184,7 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
                 f"{c['trick_alone_answered']} of {c['trick_alone_asked']}",
                 _pct(c["search_found"]),
                 _pct(c.get("search_shown")),
+                _pct(c.get("answer_shown")),
                 _pct(c["agreement"]),
             ]
             for m in models
@@ -214,6 +216,7 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
             ["Questions written by", method["generator_model"] or "—"],
             ["Kinds of question", ", ".join(method["kinds"]) or "—"],
             ["Passages given with your data", _count(method["context_docs"])],
+            *_archive_rows(method.get("archive_search")),
             ["Judges (primary first)", ", ".join(report["judges"]) or "—"],
             ["Method version", method["profile"] or "—"],
         ],
@@ -222,6 +225,17 @@ def build_summary(report: dict[str, Any], *, title: str) -> bytes:
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
+
+
+def _archive_rows(search: dict[str, Any] | None) -> list[list[str]]:
+    """The archive search settings that were recorded; none for older runs."""
+    search = search or {}
+    rows = []
+    if search.get("embedding_model"):
+        rows.append(["Archive embedding model", str(search["embedding_model"])])
+    if search.get("hybrid") is not None:
+        rows.append(["Hybrid archive search", "yes" if search["hybrid"] else "no"])
+    return rows
 
 
 def _members_section(doc: Any, members: list[dict[str, Any]] | None) -> None:

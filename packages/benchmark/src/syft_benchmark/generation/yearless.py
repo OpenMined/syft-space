@@ -13,7 +13,8 @@ A text that writes a year anywhere is left as it is: the year may be the
 date's, and one counted from the publish date would contradict it. So is a
 date next to the blank of a fill-in: the blank may be its year.
 
-English, Spanish, Portuguese, French, Italian and German dates are read.
+English, Spanish, Portuguese, French, Italian, German and Indonesian dates are
+read.
 """
 
 from __future__ import annotations
@@ -127,6 +128,29 @@ _DE_MONTHS = {
     "november": 11,
     "dezember": 12,
 }
+# Indonesian: "20 Oktober", "pada Oktober".
+_ID_MONTHS = {
+    "januari": 1,
+    "februari": 2,
+    "maret": 3,
+    "april": 4,
+    "mei": 5,
+    "juni": 6,
+    "juli": 7,
+    "agustus": 8,
+    "september": 9,
+    "oktober": 10,
+    "november": 11,
+    "desember": 12,
+}
+# Every month name read, any language, lowercase.
+MONTHS: dict[str, int] = {
+    **_EN_MONTHS,
+    **_ES_PT_MONTHS,
+    **_FR_IT_MONTHS,
+    **_DE_MONTHS,
+    **_ID_MONTHS,
+}
 
 
 def _names(months: dict[str, int], capital: bool = False) -> str:
@@ -219,6 +243,22 @@ _FORMS = (
         _DE_MONTHS,
         " {year}",
     ),
+    # "20 Oktober": Indonesian months are capitalised.
+    _Form(
+        re.compile(rf"\b{_DAY}\s+(?P<month>{_names(_ID_MONTHS, True)})\b"),
+        _ID_MONTHS,
+        " {year}",
+    ),
+    # "pada Oktober", "sejak awal Maret", "hingga akhir Desember".
+    _Form(
+        re.compile(
+            r"\b(?:pada|sejak|hingga|sampai|selama|sebelum|setelah|bulan)\s+"
+            r"(?:(?:awal|akhir|pertengahan)\s+)?"
+            rf"(?P<month>{_names(_ID_MONTHS, True)})\b(?!\s*[0-3]?\d\b)"
+        ),
+        _ID_MONTHS,
+        " {year}",
+    ),
 )
 
 
@@ -255,13 +295,13 @@ def _hits(text: str) -> list[_Hit]:
     return out
 
 
-def _year(hit: _Hit, published: date, direction: int) -> int:
-    """The year of a date: its last occurrence on or before the publish date,
-    or its next one after it when ``direction`` says so (-1 before, 1 after)
-    or when that is nearer and within ``_SOON_DAYS``."""
+def year_of(month: int, day: int | None, published: date, direction: int = 0) -> int:
+    """The year of a date written without one: its last occurrence on or
+    before the publish date, or its next one after it when ``direction`` says
+    so (-1 before, 1 after) or when that is nearer and within ``_SOON_DAYS``."""
 
     def when(year: int) -> date:
-        return date(year, hit.month, min(hit.day or 1, 28))
+        return date(year, month, min(day or 1, 28))
 
     past = published.year if when(published.year) <= published else published.year - 1
     future = past + 1
@@ -310,7 +350,8 @@ def add_years(text: str, published: date | None) -> Fixed:
             consumed = after.end()
             direction = -1 if after.group("word").lower().startswith(_PAST) else 1
         written = text[hit.start : hit.end]
-        dated = written + hit.suffix.format(year=_year(hit, published, direction))
+        year = year_of(hit.month, hit.day, published, direction)
+        dated = written + hit.suffix.format(year=year)
         out.append(text[at:start])
         out.append(dated)
         repairs.append({"from": text[start : end + consumed].strip(), "to": dated})

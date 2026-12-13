@@ -1,5 +1,5 @@
 """The quality check: can a question be asked apart from its article, in any
-language?
+language, and does it test what only the article tells?
 
 The patterns of ``quality.py`` are English and pass every other language
 unscreened. This check asks a model instead, in one call per unit: the article
@@ -46,6 +46,11 @@ QUOTE = "quote"
 UNSUPPORTED = "unsupported_wording"
 SEVERAL_ANSWERS = "several_answers"
 OBVIOUS = "obvious"
+BACKGROUND = "background_fact"
+OPINION = "opinion_as_fact"
+NO_PERIOD = "no_period"
+NEWSROOM = "newsroom"
+BROADER = "broader_answer"
 
 # How a failed check reads in a note.
 LABELS: dict[str, str] = {
@@ -55,27 +60,43 @@ LABELS: dict[str, str] = {
     UNSUPPORTED: "not what the article says",
     SEVERAL_ANSWERS: "several correct answers",
     OBVIOUS: "obvious without the article",
+    BACKGROUND: "a background fact known before the article",
+    OPINION: "an opinion or forecast as a fact",
+    NO_PERIOD: "a figure without its period",
+    NEWSROOM: "about the outlet's own work",
+    BROADER: "answer broader than the question",
 }
 
-# Self-sufficiency is asked of every kind. A control question is meant to have
-# no answer in the article, or to contradict it; a two-truths item holds a lie
-# on purpose; an explanation is judged by its topic; so the checks on answer
-# and wording are for the ordinary kinds that have one answer.
+# Self-sufficiency and the newsroom are asked of every kind; an explanation is
+# judged by its topic only. What a question states is checked wherever there is
+# a statement: opinions and figures without a period, also in a trap. Whether
+# the answer is known without the article is asked of every kind with an
+# answer, the false premise (its correction) and the two-truths item (its lie)
+# included. A control question has no answer in the article, or contradicts
+# it, and a two-truths item holds a lie on purpose, so the checks on answer
+# and wording are for the ordinary kinds; only free-form answers can be
+# broader than their question.
 _STANDALONE = (SOURCE_REFERENCE, UNANCHORED)
+_EVERY = (*_STANDALONE, NEWSROOM)
+_STATED = (OPINION, NO_PERIOD)
+_KNOWN = (OBVIOUS, BACKGROUND)
+_ORDINARY = (*_EVERY, UNSUPPORTED, SEVERAL_ANSWERS, *_STATED, *_KNOWN)
 CHECKS: dict[str, tuple[str, ...]] = {
-    "named_entity_masking": (*_STANDALONE, QUOTE, OBVIOUS),
-    "numeric_masking": (*_STANDALONE, QUOTE, OBVIOUS),
-    "temporal_masking": (*_STANDALONE, QUOTE, OBVIOUS),
-    "mcq": (*_STANDALONE, UNSUPPORTED, SEVERAL_ANSWERS, OBVIOUS),
-    "qa": (*_STANDALONE, UNSUPPORTED, SEVERAL_ANSWERS, OBVIOUS),
-    "multihop_synthesis": (*_STANDALONE, UNSUPPORTED, SEVERAL_ANSWERS, OBVIOUS),
-    "two_truths_one_lie": _STANDALONE,
-    "tiered_explanation": _STANDALONE,
-    "unanswerable_property": _STANDALONE,
-    "false_premise": _STANDALONE,
+    "named_entity_masking": (*_EVERY, QUOTE, *_STATED, *_KNOWN),
+    "numeric_masking": (*_EVERY, QUOTE, *_STATED, *_KNOWN),
+    "temporal_masking": (*_EVERY, QUOTE, *_STATED, *_KNOWN),
+    "mcq": _ORDINARY,
+    "qa": (*_ORDINARY, BROADER),
+    "multihop_synthesis": (*_ORDINARY, BROADER),
+    "two_truths_one_lie": (*_EVERY, *_STATED, *_KNOWN),
+    "tiered_explanation": _EVERY,
+    "unanswerable_property": (*_EVERY, *_STATED),
+    "false_premise": (*_EVERY, *_STATED, *_KNOWN),
 }
 # The checks that need the gold answer shown.
-_NEEDS_ANSWER = frozenset({UNSUPPORTED, SEVERAL_ANSWERS, OBVIOUS})
+_NEEDS_ANSWER = frozenset({UNSUPPORTED, SEVERAL_ANSWERS, OBVIOUS, BACKGROUND, BROADER})
+# How the gold answer is shown where it is not the answer to the question.
+_ANSWER_LABELS = {"two_truths_one_lie": "Lie", "false_premise": "Correction"}
 
 # For the prompt: the language the questions are judged in.
 LANGUAGE_NAMES: dict[str, str] = {
@@ -87,6 +108,7 @@ LANGUAGE_NAMES: dict[str, str] = {
     "it": "Italian",
     "nl": "Dutch",
     "ru": "Russian",
+    "id": "Indonesian",
 }
 
 SYSTEM = """\
@@ -119,7 +141,41 @@ an open wording ("name one of", "what is an example of", "uno de los"), \
 options, more than one correct option.
 - obvious: a well-informed reader answers it without the article: general \
 or historical knowledge that does not depend on this story, an answer the \
-wording gives away, or options of which only one is plausible.
+wording gives away, or options of which only one is plausible. For a false \
+premise ("Correction" shown): such a reader spots and corrects the premise \
+without the article, because the false detail is commonly known (the \
+province of a city, a politician's party, the country of a summit). For a \
+two-truths item ("Lie" shown): such a reader picks the lie without the \
+article, because it contradicts common knowledge or it alone is implausible.
+- background_fact: the answer (the blank of a fill-in, the correction of a \
+false premise, what makes the lie false) is a fact public before the \
+article's publication date, which the article repeats as background rather \
+than reports as its news: a standing fact (where a place is, who holds an \
+office, a party, a law's number, the date or result of an earlier known \
+event) or a figure an agency or a company had already published (a census, \
+a yearly statistic).
+- opinion_as_fact: the question, a statement or the answer presents an \
+opinion, assessment, prediction or forecast as an established fact, or does \
+not say whose it is ("the reform will fail", "the candidate may still win \
+the party's support"). A view asked as someone's view ("what did the central bank \
+forecast for 2027 inflation?") passes in a question with an answer; a false \
+premise or an unanswerable question built on an opinion or a forecast fails.
+- no_period: a figure that changes over time (inflation, growth, \
+unemployment, a price or rate, a share, a total, a poll result, a ranking) \
+is asked or stated without the date or period it is for (month, quarter, \
+year), so a figure for another period would also fit. A count of one event \
+("the fire killed 12 people") needs no period.
+- newsroom: the question is about the outlet's own work rather than the \
+news: which journalist covered what or travelled where, how the newsroom \
+gathered the story, reached or contacted its sources, its plans, tools or \
+editorial choices, its earlier articles, its staff's lives or tastes; or the \
+answer is that someone did not reply to, or declined, the outlet's request. \
+A fact reported by the outlet, or said to it in an interview, passes.
+- broader_answer: the answer holds a fact the question does not ask for \
+(a time, venue, amount, purpose or name the question never asks), so a \
+correct answer to the question as asked would look incomplete. A question \
+on several facts must ask for each fact its answer holds. Context that only \
+restates the question passes.
 
 Return ONLY a JSON array, one object per question, no markdown. "fails" maps \
 each failed check to a short reason in English that quotes the words at \
@@ -129,7 +185,7 @@ no one"}}]
 """
 
 # Answer budget per question, on top of the shared headroom.
-TOKENS_PER_QUESTION = 80
+TOKENS_PER_QUESTION = 120
 
 
 # The model call (``llm.chat``).
@@ -184,10 +240,10 @@ def user_prompt(
         lines.append(f"Language: {LANGUAGE_NAMES[language]}")
     body: list[str] = []
     for i, (key, pair) in enumerate(questions, start=1):
-        checks = CHECKS.get(key, _STANDALONE)
+        checks = CHECKS.get(key, _EVERY)
         item = [f"{i}. Checks: {', '.join(checks)}", entities.shown(key, pair)]
         if _NEEDS_ANSWER & set(checks):
-            item.append(f"Answer: {pair.answer}")
+            item.append(f"{_ANSWER_LABELS.get(key, 'Answer')}: {pair.answer}")
         body.append("\n".join(item))
     questions_text = "\n\n".join(body)
     return (
@@ -283,7 +339,7 @@ def screen(
     order = [(key, pair) for key, pairs in made.items() for pair in pairs]
     if not conf.quality_check or not order:
         return dict(made), rejected, {}
-    asked = [CHECKS.get(key, _STANDALONE) for key, _ in order]
+    asked = [CHECKS.get(key, _EVERY) for key, _ in order]
     user = user_prompt(doc, chunk, order, language)
     call: dict[str, Any] = {}
     verdicts: dict[int, Verdict] = {}

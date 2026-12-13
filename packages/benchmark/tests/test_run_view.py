@@ -564,6 +564,7 @@ def test_checks_from_the_extra_blocks(client: TestClient, clean: Any) -> None:
         "shown": False,
         "shown_assumed": False,
         "context_docs": 2,
+        "answer_shown": None,
     }
     assert detail["arms"]["alone"] is None
     found = client.get(
@@ -700,6 +701,7 @@ def test_fragments_mark_the_source(client: TestClient, clean: Any) -> None:
             "score": 0.9,
             "content": "beta",
             "is_source": False,
+            "has_answer": False,
         },
         {
             "file_name": "a.md",
@@ -707,6 +709,7 @@ def test_fragments_mark_the_source(client: TestClient, clean: Any) -> None:
             "score": 0.8,
             "content": "alpha",
             "is_source": True,
+            "has_answer": False,
         },
     ]
 
@@ -924,6 +927,14 @@ def test_a_launch_keeps_the_judging_it_ran_with(
                 assert [p["phase"] for p in timing["phases"]] == ["judge"]
             else:
                 assert row.params.pop("window_days") == 3
+                # Counted back from the launch moment.
+                start = datetime.fromisoformat(row.params.pop("window_from"))
+                end = datetime.fromisoformat(row.params.pop("window_to"))
+                assert end - start == timedelta(days=3)
+                assert end.tzinfo is not None and end <= datetime.now(UTC)
+                # No index on the test target: the model is not known.
+                search = row.params.pop("archive_search")
+                assert search["embedding_model"] is None
             assert row.params == {**params, "judge_panel": panel}
 
 

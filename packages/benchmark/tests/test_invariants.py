@@ -71,6 +71,9 @@ def test_only_sources_reads_the_corpus() -> None:
         # The question's gold quotes the sentences of the chunk its answer
         # rests on.
         SRC / "generation" / "gold.py",
+        # The weekday check reads the date in the source sentence the gold
+        # rests on.
+        SRC / "generation" / "weekdays.py",
         # The quality check judges a question against its article, at the
         # question writer's address.
         SRC / "generation" / "quality_check.py",
