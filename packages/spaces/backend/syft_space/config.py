@@ -163,6 +163,17 @@ class AppSettings(BaseSettings):
         description="Default URL for the marketplace service",
     )
 
+    # Marketplaces an endpoint reaches only when they are named on publish;
+    # see components/marketplaces/manual.py.
+    manual_marketplaces: str = Field(
+        default="",
+        description=(
+            "Comma-separated marketplace base URLs that 'publish to all' skips "
+            "unless the endpoint is already published there; the heartbeat "
+            "reports to them only the endpoints published there"
+        ),
+    )
+
     # Syft Space Public URL
     public_url: HttpUrl | None = Field(
         None,

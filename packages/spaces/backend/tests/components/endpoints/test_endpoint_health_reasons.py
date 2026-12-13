@@ -33,7 +33,9 @@ def warnings():
 
 
 def make_handler(dataset_healthcheck, endpoint_slug="news", dataset_found=True):
-    endpoint = SimpleNamespace(slug=endpoint_slug, dataset_id=uuid4(), model_id=None)
+    endpoint = SimpleNamespace(
+        slug=endpoint_slug, dataset_id=uuid4(), model_id=None, published_to=[]
+    )
     dataset = SimpleNamespace(dtype="remote_weaviate", configuration={})
 
     class DatasetType:

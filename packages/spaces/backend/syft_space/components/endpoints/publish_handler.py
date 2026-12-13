@@ -20,6 +20,10 @@ from syft_space.components.endpoints.schemas import (
     UnpublishResult,
 )
 from syft_space.components.marketplaces.entities import Marketplace
+from syft_space.components.marketplaces.manual import (
+    is_manual,
+    reached_by_publish_all,
+)
 from syft_space.components.marketplaces.repository import MarketplaceRepository
 from syft_space.components.marketplaces.satellites import SatelliteRegistrar
 from syft_space.components.model_types.registry import ModelTypeRegistry
@@ -82,10 +86,23 @@ class PublishEndpointHandler:
             raise HTTPException(status_code=404, detail=f"Endpoint '{slug}' not found")
 
         if publish_to_all_marketplaces:
-            marketplaces = await self.marketplace_repository.get_active(tenant.id)
-            if not marketplaces:
+            active = await self.marketplace_repository.get_active(tenant.id)
+            if not active:
                 raise HTTPException(
                     status_code=400, detail="No active marketplaces found"
+                )
+            # A manual marketplace (SYFT_MANUAL_MARKETPLACES) is reached only
+            # when named, or when the endpoint is already published there.
+            marketplaces = [
+                m for m in active if reached_by_publish_all(m, endpoint.published_to)
+            ]
+            if not marketplaces:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Every active marketplace takes only deliberate publishes; "
+                        "name one in marketplace_ids"
+                    ),
                 )
         else:
             marketplaces = await self.marketplace_repository.get_by_ids(
@@ -149,7 +166,12 @@ class PublishEndpointHandler:
             )
 
         if check_all_marketplaces:
-            marketplaces = await self.marketplace_repository.get_active(tenant.id)
+            # A manual marketplace is not asked about slugs it will not get.
+            marketplaces = [
+                m
+                for m in await self.marketplace_repository.get_active(tenant.id)
+                if not is_manual(m.url)
+            ]
             missing_ids: set[UUID] = set()
         else:
             marketplaces = await self.marketplace_repository.get_by_ids(
@@ -252,6 +274,8 @@ class PublishEndpointHandler:
                 "slug": endpoint.slug,
                 "status": "healthy" if is_healthy else "unhealthy",
                 "checked_at": checked_at,
+                # For the heartbeat's choice of marketplaces; not sent.
+                "published_to": list(endpoint.published_to or []),
             }
 
         results = await asyncio.gather(

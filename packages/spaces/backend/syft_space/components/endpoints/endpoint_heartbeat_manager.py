@@ -11,6 +11,7 @@ from uuid import UUID
 from loguru import logger
 
 from syft_space.components.marketplaces.entities import Marketplace
+from syft_space.components.marketplaces.manual import health_for
 from syft_space.components.marketplaces.satellites import SatelliteRegistrar
 from syft_space.components.shared.lifecycle import LifecycleService
 from syft_space.components.shared.syfthub_client import (
@@ -332,6 +333,12 @@ class EndpointHeartbeatManager(LifecycleService):
                 f"Marketplace {marketplace.name} in transport backoff, "
                 f"skipping delivery (retry in {state.next_delivery_at - now:.0f}s)"
             )
+            return
+
+        # A manual marketplace hears only of the endpoints published there,
+        # and nothing while there are none.
+        endpoint_health = health_for(marketplace, endpoint_health)
+        if not endpoint_health:
             return
 
         ttl = int(self._check_interval * self.TTL_MULTIPLIER)
