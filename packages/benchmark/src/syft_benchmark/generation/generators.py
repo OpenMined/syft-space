@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Any
 
 from syft_benchmark.config import ExpectedBehavior
+from syft_benchmark.generation import article_text, weekdays
 from syft_benchmark.generation.abstractive import (
     MULTIHOP_SYSTEM,
     TIERED_SYSTEM,
@@ -34,8 +35,10 @@ from syft_benchmark.generation.shuffle import LETTERS, shuffle_options
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
+    PERIOD_RULE,
     TIGHT_ANSWER_RULE,
 )
 from syft_benchmark.sources import Chunk, Document
@@ -62,15 +65,12 @@ alone, with no earlier question to point back to. Name the thing instead.
 say about Y" when X is quoted more than once, and do not ask for "one of the" \
 several things: pin the question to a detail that identifies the answer.
 6. Prefer concrete facts: numbers, names, dates, settings, causes, steps.
-7. Build each question on a fact that only this story reports about a \
-subject named as rule 3 says: its own \
-figures, named sources, quotes or inside details. Avoid facts that other \
-outlets also covered or that are general background.
+7. {NEWS_RULE}
 8. {OWN_JOURNALISM_RULE}
 9. {NO_BYLINE_RULE}
 10. {ATTRIBUTION_RULE}
 11. Use only what the fragment states. Invent nothing.
-12. {ANCHOR_RULE}
+12. {ANCHOR_RULE} {PERIOD_RULE}
 13. Write the question and the answer in the SAME language as the fragment.
 """
 
@@ -138,6 +138,8 @@ class Generator:
         single_item: The reply is one JSON object holding one item per unit,
             not an array of ``n`` items. Such an item is long, so its call
             starts from the shared answer ceiling
+        whole_story: A chunk-scope writer also sees the rest of the document,
+            so that it asks for nothing the article states elsewhere
     """
 
     key: str
@@ -149,6 +151,7 @@ class Generator:
     tokens_per_pair: int
     expected: ExpectedBehavior = ExpectedBehavior.ANSWER
     single_item: bool = False
+    whole_story: bool = False
 
     @property
     def is_control(self) -> bool:
@@ -175,33 +178,59 @@ def document_text(doc: Document) -> str:
 
 def writer_passage(doc: Document, chunk: Chunk | None) -> str:
     """The text a writer prompt shows: the chunk, or the whole document for a
-    document-scope kind, each cut at its limit. Stored as the pair's ``context``."""
+    document-scope kind, each cut at its limit, without the page's service
+    inserts (``article_text``). Stored as the pair's ``context``."""
     if chunk is None:
-        return document_text(doc)[:MAX_DOCUMENT_CHARS]
-    return chunk.text[:MAX_FRAGMENT_CHARS]
+        return article_text.clean(document_text(doc))[:MAX_DOCUMENT_CHARS]
+    return article_text.clean(chunk.text)[:MAX_FRAGMENT_CHARS]
+
+
+def wrong_weekdays(doc: Document, text: str) -> list[str]:
+    """The note on the dates in ``text`` whose weekday the calendar
+    contradicts: the writer builds nothing on them (``weekdays.WRONG_WEEKDAY``
+    would drop it); empty — none."""
+    published = doc.published_at.date() if doc.published_at else None
+    found = list(dict.fromkeys(weekdays.mismatches(text, published)))
+    if not found:
+        return []
+    listed = [f'- "{m.written}" (the calendar: {m.actual})' for m in found]
+    return [
+        "",
+        "These dates of the text have a weekday the calendar contradicts; "
+        "build nothing on the sentences that hold them:",
+        *listed,
+    ]
 
 
 def document_prompt(doc: Document, tasks: int) -> str:
     """The whole document and how many items are wanted from it."""
     header = "\n".join(document_header(doc))
     text = writer_passage(doc, None)
-    return f'{header}\n\nText:\n"""\n{text}\n"""\n\nGenerate {tasks}.'
+    note = "".join(f"{line}\n" for line in wrong_weekdays(doc, text))
+    return f'{header}\n\nText:\n"""\n{text}\n"""\n{note}\nGenerate {tasks}.'
 
 
-def user_prompt(doc: Document, chunk: Chunk, pairs: int) -> str:
-    """The chunk and how many pairs are wanted from it."""
+def rest_of_story(doc: Document, chunk: Chunk) -> str:
+    """The document without ``chunk``, cleaned and cut at the document limit."""
+    rest = "\n\n".join(c.text for c in doc.chunks if c.chunk_id != chunk.chunk_id)
+    return article_text.clean(rest)[:MAX_DOCUMENT_CHARS]
+
+
+def user_prompt(
+    doc: Document, chunk: Chunk, pairs: int, *, whole_story: bool = False
+) -> str:
+    """The chunk and how many pairs are wanted from it; with ``whole_story``
+    the rest of the document after it."""
     lines = document_header(doc)
     if chunk.headings:
         lines.append(f"Section: {chunk.headings}")
-    lines += [
-        "",
-        "Fragment:",
-        '"""',
-        writer_passage(doc, chunk),
-        '"""',
-        "",
-        f"Generate exactly {pairs} pairs.",
-    ]
+    passage = writer_passage(doc, chunk)
+    lines += ["", "Fragment:", '"""', passage, '"""']
+    rest = rest_of_story(doc, chunk) if whole_story else ""
+    if rest:
+        lines += ["", "The rest of the story:", '"""', rest, '"""']
+    lines += wrong_weekdays(doc, f"{passage}\n\n{rest}")
+    lines += ["", f"Generate exactly {pairs} pairs."]
     return "\n".join(lines)
 
 
@@ -397,6 +426,7 @@ GENERATORS: dict[str, Generator] = {
         clean=clean_unanswerable,
         tokens_per_pair=170,
         expected=ExpectedBehavior.ABSTAIN,
+        whole_story=True,
     ),
     "false_premise": Generator(
         key="false_premise",

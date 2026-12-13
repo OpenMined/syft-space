@@ -119,7 +119,12 @@ EMBEDDING_MODELS: Final[dict[str, EmbeddingModelSpec]] = {
     )
 }
 
-DEFAULT_EMBEDDING_MODEL: Final = "intfloat/multilingual-e5-large"
+# The search-quality study: bge-m3 with its sparse weights in the hybrid
+# and 256-token chunks retrieved best across the measured publishers.
+DEFAULT_EMBEDDING_MODEL: Final = "BAAI/bge-m3"
+# What a new dataset searches with when its model has sparse weights;
+# written in at creation like the model (``ChromaDBLocalBinding``).
+DEFAULT_SPARSE_HYBRID_MODE: Final = "sparse"
 
 # What a collection without a stored model was embedded with: the one model
 # the store used before the model became a dataset setting. Not the same

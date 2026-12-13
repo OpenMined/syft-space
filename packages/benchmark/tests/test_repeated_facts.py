@@ -117,10 +117,14 @@ def test_the_same_words_in_another_sentence_are_not_a_repeat() -> None:
     assert not repeats.repeated(rambla, votes)
 
 
+def _unlocated(question: str, *words: str) -> repeats.Fact:
+    return repeats.Fact("qa", question, (repeats.Part(frozenset(words)),))
+
+
 def test_unlocated_facts_repeat_only_when_near_equal() -> None:
-    a = repeats.Fact("qa", "q1", frozenset({"450", "000", "votos"}), frozenset())
-    b = repeats.Fact("qa", "q2", frozenset({"450", "000", "votos"}), frozenset())
-    c = repeats.Fact("qa", "q3", frozenset({"450", "rambl", "cerra"}), frozenset())
+    a = _unlocated("q1", "450", "000", "votos")
+    b = _unlocated("q2", "450", "000", "votos")
+    c = _unlocated("q3", "450", "rambl", "cerra")
     assert repeats.repeated(a, b)
     assert not repeats.repeated(c, a)
 

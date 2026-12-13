@@ -72,6 +72,7 @@ E5_SMALL = "intfloat/multilingual-e5-small"
 MINILM = "sentence-transformers/all-MiniLM-L6-v2"
 PARAPHRASE = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 GTE = "Alibaba-NLP/gte-multilingual-base"
+BGE_M3 = "BAAI/bge-m3"
 
 
 def _config(**fields: Any) -> ChromaDBLocalVectorStoreConfiguration:
@@ -133,7 +134,7 @@ class TestConfiguration:
         ]
         assert prop["section"] == "index"
         assert prop["unsetMeans"] == E5_LARGE
-        assert prop["createDefault"] == E5_LARGE
+        assert prop["createDefault"] == BGE_M3
         assert prop["unsetChunking"] == {
             "tokenizer": MINILM,
             "chunkSize": 256,
@@ -173,10 +174,21 @@ class TestCreation:
     async def test_create_writes_the_resolved_settings_into_the_row(self):
         configuration: dict[str, Any] = {}
         await LocalFileChromaDBDatasetType.validate_configuration(configuration)
-        assert configuration["embeddingModel"] == E5_LARGE
+        assert configuration["embeddingModel"] == BGE_M3
         assert configuration["chunkSize"] == 256
         assert configuration["chunkOverlap"] == 0
+        assert configuration["hybridMode"] == "sparse"
         assert "hnswConstructionEf" not in configuration
+
+    async def test_a_model_without_sparse_weights_is_created_without_hybrid(self):
+        configuration: dict[str, Any] = {"embeddingModel": E5_LARGE}
+        await LocalFileChromaDBDatasetType.validate_configuration(configuration)
+        assert "hybridMode" not in configuration
+
+    async def test_a_chosen_hybrid_mode_is_kept(self):
+        configuration: dict[str, Any] = {"embeddingModel": BGE_M3, "hybridMode": "off"}
+        await LocalFileChromaDBDatasetType.validate_configuration(configuration)
+        assert configuration["hybridMode"] == "off"
 
     async def test_the_default_chunk_is_pinned_for_the_chosen_model(self):
         configuration: dict[str, Any] = {"embeddingModel": MINILM}
@@ -200,6 +212,14 @@ class TestCreation:
             configuration, previous=stored
         )
         assert configuration == stored
+
+    async def test_an_edit_does_not_turn_the_hybrid_on(self):
+        stored = {"collectionName": "docs", "embeddingModel": BGE_M3}
+        configuration = dict(stored)
+        await LocalFileChromaDBDatasetType.validate_configuration(
+            configuration, previous=stored
+        )
+        assert "hybridMode" not in configuration
 
 
 # ============== API validation ==============
@@ -272,7 +292,7 @@ def tokenizer_loads(monkeypatch) -> _StubTokenizerLoader:
 
 class TestChunker:
     def test_the_default_spec_is_the_default_model_at_the_base_size(self):
-        assert default_chunking() == ChunkingSpec(E5_LARGE, 256, 0)
+        assert default_chunking() == ChunkingSpec(BGE_M3, 256, 0)
 
     def test_a_spec_for_a_model_takes_its_default_chunk(self):
         assert ChunkingSpec.for_model(PARAPHRASE).chunk_tokens == 126

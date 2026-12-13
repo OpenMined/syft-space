@@ -16,9 +16,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from syft_benchmark.generation.wording import (
+    FILL_IN_DATE_RULE,
     FILL_IN_TIME_RULE,
+    NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
+    PERIOD_RULE,
 )
 
 _MASK = "______"
@@ -134,9 +137,10 @@ that type. An empty array is a valid answer.
   - The sentence must make sense to someone who has not read the rest of the \
 story. No he, she, it, they or this without the subject named in the same \
 sentence.
-  - Use sentences that report a fact. Skip quotes, jokes, opinions and \
-rhetorical lines.
-  - Blank a fact a reader could only know from this story. Never blank a word \
+  - Use sentences that report a fact. Skip quotes, jokes, rhetorical lines, \
+and opinions, assessments, predictions or forecasts the sentence does not \
+attribute to whoever makes them.
+  - {NEWS_RULE} Never blank a word \
 the rest of the sentence gives away (the country before its own prime \
 minister, "one", "this year") or lets you work out (a unit conversion).
   - Use a sentence only if it names its people, organisations and \
@@ -150,6 +154,8 @@ pseudonym or an anonymous source.
   - {OWN_JOURNALISM_RULE}
   - {NO_BYLINE_RULE}
   - {FILL_IN_TIME_RULE}
+  - {FILL_IN_DATE_RULE}
+  - {PERIOD_RULE}
   - Use each sentence once.
 
 Respond with ONLY a JSON object with three arrays. No markdown, no commentary.

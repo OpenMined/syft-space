@@ -26,8 +26,8 @@ from datetime import timedelta
 from typing import Any, NamedTuple
 
 from loguru import logger
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import cast, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONPATH, insert
 from sqlalchemy.orm import Session
 
 from syft_benchmark.config import (
@@ -48,6 +48,7 @@ from syft_benchmark.db.models import (
     RunAggregate,
 )
 from syft_benchmark.db.session import session_scope
+from syft_benchmark.generation import gold
 from syft_benchmark.generation.article_dates import DATE_KEY
 from syft_benchmark.generation.generators import GENERATORS
 from syft_benchmark.question_order import pair_order
@@ -63,6 +64,9 @@ from syft_benchmark.report.counted import (
     resolve_panel,
 )
 from syft_benchmark.report.job_params import (
+    SETTINGS_SNAPSHOT,
+    WINDOW_FROM,
+    WINDOW_TO,
     configured_panel,
     generation_of,
     is_finished,
@@ -74,6 +78,8 @@ from syft_benchmark.report.job_params import (
     window_days_of,
 )
 from syft_benchmark.report.metrics import accuracy_by_temperature, held_by_round
+from syft_benchmark.retrieval import archive_search
+from syft_benchmark.retrieval.answer_hit import answer_shown
 from syft_benchmark.retrieval.arm_c import SHOWN_KEY, Shown, shown_of
 from syft_benchmark.runs.gate import passes
 from syft_benchmark.runs.judge import ERROR_PREFIX
@@ -173,6 +179,9 @@ class _Row:
     # reports for it (None — not reported).
     searched: bool = False
     searches: int | None = None
+    # The chunks in the prompt held the answer passages (``answer_shown``);
+    # None — no retrieval or no answer evidence.
+    answer_shown: bool | None = None
 
 
 def answer_key(row: _Row) -> AnswerKey:
@@ -206,6 +215,7 @@ def load_rows(session: Session, job_ids: Sequence[str]) -> list[_Row]:
         .where(Run.job_id.in_(list(job_ids)), Run.context_mode.in_(list(ARM_OF)))
         .order_by(Result.created_at, Result.id)
     )
+    answers = _answers_shown(session, job_ids)
     return [
         _Row(
             qa_id=qa_id,
@@ -229,6 +239,7 @@ def load_rows(session: Session, job_ids: Sequence[str]) -> list[_Row]:
             regraded_from=regraded_from,
             searched=bool(engine),
             searches=_count(requests),
+            answer_shown=answers.get((job_id or "", model or "", qa_id)),
         )
         for (
             qa_id,
@@ -250,6 +261,61 @@ def load_rows(session: Session, job_ids: Sequence[str]) -> list[_Row]:
             requests,
         ) in session.connection().execute(stmt).all()
     ]
+
+
+def _answers_shown(
+    session: Session, job_ids: Sequence[str]
+) -> dict[tuple[str, str, str], bool | None]:
+    """(job, model, question) -> whether the with-data answer was shown the
+    answer passages. One row per answer: its judges share the retrieval.
+    Only questions with gold evidence; the wide columns are read after the
+    narrow pick."""
+    first = (
+        select(Result.id)
+        .join(Run, Run.id == Result.run_id)
+        .join(QaPair, QaPair.id == Result.qa_id)
+        .where(
+            Run.job_id.in_(list(job_ids)),
+            Run.context_mode == ARM_MODE[WITH],
+            Run.block == EvalBlock.DIRECT.value,
+            Result.retrieval_hit.is_not(None),
+            QaPair.meta.has_key(gold.META),
+        )
+        .distinct(Run.job_id, Run.model, Result.qa_id)
+        .order_by(Run.job_id, Run.model, Result.qa_id, Result.created_at)
+        .subquery()
+    )
+    stmt = (
+        select(
+            Run.job_id,
+            Run.model,
+            Result.qa_id,
+            Result.retrieved,
+            QaPair.meta[gold.META],
+            Run.params["context_docs"],
+            Run.context_source,
+        )
+        .join(Run, Run.id == Result.run_id)
+        .join(QaPair, QaPair.id == Result.qa_id)
+        .where(Result.id.in_(select(first.c.id)))
+    )
+    return {
+        (job_id or "", model or "", qa_id): answer_shown(
+            {gold.META: found},
+            retrieved if isinstance(retrieved, list) else [],
+            context_docs=_count(context_docs),
+            context_source=context_source,
+        )
+        for (
+            job_id,
+            model,
+            qa_id,
+            retrieved,
+            found,
+            context_docs,
+            context_source,
+        ) in session.connection().execute(stmt).all()
+    }
 
 
 def _count(value: Any) -> int | None:
@@ -566,7 +632,7 @@ def aggregate_core(
     # (model, arm, qa) -> counted verdict; (model, qa) -> overridden
     direct: dict[tuple[str, str, str], str] = {}
     overridden: set[tuple[str, str]] = set()
-    retrieval: dict[tuple[str, str], tuple[bool | None, Shown]] = {}
+    retrieval: dict[tuple[str, str], tuple[bool | None, Shown, bool | None]] = {}
     blocks: dict[tuple[str, str], list[_Row]] = defaultdict(list)
     agreement: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     regraded: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -590,6 +656,7 @@ def aggregate_core(
                 retrieval[(model, qa)] = (
                     counted.retrieval_hit,
                     counted.retrieval_shown,
+                    counted.answer_shown,
                 )
             if qa in counted_main:
                 graded = {
@@ -819,11 +886,15 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
         # articles.
         period = (articles["articles_first"], articles["articles_last"])
     else:
-        period = (iso(since), iso(job.created_at) if since else None)
+        period = window_of(job) or (
+            iso(since),
+            iso(job.created_at) if since else None,
+        )
     method = {
         "articles_from": period[0],
         "articles_to": period[1],
         **core.method,
+        "archive_search": archive_search_of(session, job, core.method),
     }
 
     return {
@@ -839,6 +910,59 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
         "judges": judges,
         "method": method,
         "questions": core.index,
+    }
+
+
+def window_of(job: Job) -> tuple[str, str] | None:
+    """The article window the launch recorded (``window_from``,
+    ``window_to``); None for a launch from before it was recorded."""
+    params = job.params or {}
+    start, end = params.get(WINDOW_FROM), params.get(WINDOW_TO)
+    if isinstance(start, str) and isinstance(end, str) and start and end:
+        return start, end
+    return None
+
+
+def _path_exists(path: str) -> Any:
+    return func.jsonb_path_exists(Result.retrieved, cast(literal(path), JSONPATH))
+
+
+def archive_search_of(
+    session: Session, job: Job, method: dict[str, Any]
+) -> dict[str, Any]:
+    """How the job's archive was searched: the launch's record
+    (``archive_search.snapshot``), else the settings it kept, and whether its
+    searches were hybrid, read from the chunks its answers recorded."""
+    params = job.params or {}
+    launch = params.get(archive_search.ARCHIVE_SEARCH)
+    launch = launch if isinstance(launch, dict) else {}
+    settings = params.get(SETTINGS_SNAPSHOT)
+    settings = settings if isinstance(settings, dict) else {}
+    recorded = _path_exists(f"$[*].{archive_search.CHUNK_ID}")
+    hybrid = _path_exists(f"$[*].{archive_search.LEXICAL_RANK}")
+    searches, hybrids = session.execute(
+        select(
+            func.count().filter(recorded),
+            func.count().filter(recorded & hybrid),
+        )
+        .join(Run, Run.id == Result.run_id)
+        .where(
+            Run.job_id == job.id,
+            Run.context_mode == ARM_MODE[WITH],
+            Run.block == EvalBlock.DIRECT.value,
+            Result.retrieval_hit.is_not(None),
+        )
+    ).one()
+    return {
+        "embedding_model": launch.get("embedding_model"),
+        "chunks_asked": launch.get("chunks_asked", settings.get("retrieval_top_k")),
+        "chunks_in_prompt": launch.get("chunks_in_prompt", method.get("context_docs")),
+        "chunk_max_chars": launch.get(
+            "chunk_max_chars", settings.get("fragment_max_chars")
+        ),
+        **archive_search.hybrid_summary(
+            [True] * hybrids + [False] * (searches - hybrids)
+        ),
     }
 
 
@@ -971,7 +1095,7 @@ def _checks(
     asked_ids: Sequence[str],
     trick_ids: set[str],
     direct: dict[tuple[str, str, str], str],
-    retrieval: dict[tuple[str, str], tuple[bool | None, Shown]],
+    retrieval: dict[tuple[str, str], tuple[bool | None, Shown, bool | None]],
     blocks: dict[tuple[str, str], list[_Row]],
     agreement: Sequence[int],
     denial_limit_param: int | None,
@@ -1017,8 +1141,10 @@ def _checks(
         for r in (retrieval.get((model, qa)) for qa in asked_ids)
         if r and r[0] is not None
     ]
-    found = sum(1 for hit, _ in searched if hit)
-    shown = sum(1 for _, s in searched if s.value)
+    found = sum(1 for hit, *_ in searched if hit)
+    shown = sum(1 for _, s, _ in searched if s.value)
+    # Only questions with answer evidence: trick questions have none.
+    with_answer = [a for *_, a in searched if a is not None]
     answers, agreed = int(agreement[0]), int(agreement[1])
     return {
         "challenged": len(pressed),
@@ -1041,7 +1167,11 @@ def _checks(
         "missed": len(searched) - found,
         # A passage found past context_docs never reached the prompt.
         "search_shown": rate(shown, len(searched)),
-        "shown_assumed": sum(1 for _, s in searched if s.assumed),
+        "shown_assumed": sum(1 for _, s, _ in searched if s.assumed),
+        # The passages holding the answer were in the prompt, not only some
+        # passage of the article.
+        "answer_checked": len(with_answer),
+        "answer_shown": rate(sum(with_answer), len(with_answer)),
         "answers": answers,
         "judges_agreed": agreed,
         "agreement": rate(agreed, answers),

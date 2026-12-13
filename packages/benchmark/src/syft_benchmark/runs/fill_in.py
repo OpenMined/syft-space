@@ -4,7 +4,7 @@ Conservative on purpose: a match is graded correct with no model call, and
 anything that does not match goes to the judge. Equivalence covers case,
 accents, whitespace, punctuation, a leading article, unicode quotes and dashes,
 thousands separators, numbers written as words up to twenty, percent, and dates
-in the usual forms, in en, es, pt, fr and de. The language is told from the
+in the usual forms, in en, es, pt, fr, de and id. The language is told from the
 masked sentence (``languages.py``); a sentence too short to tell is English, so
 "Los Angeles" never loses its "Los" in an English sentence.
 """
@@ -50,7 +50,8 @@ _LEAD_IN = re.compile(
     r"^(?:the\s+)?(?:answer|missing\s+word|blank)\b\s*"
     r"(?::|is\s+filled\s+(?:in\s+)?with\b|should\s+be\b|is\b)\s*:?\s*"
     r"|^(?:la\s+|a\s+|die\s+)?(?:respuesta|resposta|réponse|antwort)\b\s*"
-    r"(?::|es\b|é\b|est\b|ist\b)\s*:?\s*",
+    r"(?::|es\b|é\b|est\b|ist\b)\s*:?\s*"
+    r"|^jawaban(?:nya)?\b\s*(?::|adalah\b)\s*:?\s*",
     re.IGNORECASE,
 )
 # Fewer words than an item's language check needs still tell a sentence's.
@@ -60,7 +61,7 @@ _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _DOT_THOUSANDS = re.compile(r"(?<=\d)[.\s](?=\d{3}(?!\d))")
 _DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d)")
 _PERCENT_WORDS = re.compile(
-    r"\b(?:por\s+ciento|por\s+cento|pour\s*cent|prozent)\b", re.IGNORECASE
+    r"\b(?:por\s+ciento|por\s+cento|pour\s*cent|prozent|persen)\b", re.IGNORECASE
 )
 _MINUS = re.compile(r"(?<!\w)-(?=\d)")
 # A full stop that is not a decimal point: "U.S." is "US".
@@ -76,6 +77,8 @@ _ARTICLES: dict[str, frozenset[str]] = {
         {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem",
          "einer", "eines"}
     ),
+    # Indonesian has no articles.
+    "id": frozenset(),
 }  # fmt: skip
 # "1st", "1er", "1.º" (NFKC makes it "1.o"), "15." (German): the day without
 # its ordinal mark.
@@ -109,7 +112,18 @@ _FOREIGN_WORDS: dict[str, list[str]] = {
         "null - zwei drei vier fünf sechs sieben acht neun zehn elf zwölf "
         "dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn zwanzig"
     ).split(),
+    # Twelve to twenty are two words ("dua belas"): ``_ID_COMPOUND`` joins them.
+    "id": (
+        "nol satu dua tiga empat lima enam tujuh delapan sembilan sepuluh sebelas "
+        "duabelas tigabelas empatbelas limabelas enambelas tujuhbelas delapanbelas "
+        "sembilanbelas duapuluh"
+    ).split(),
 }
+_ID_COMPOUND = re.compile(
+    r"\b(dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\s+(belas)\b"
+    r"|\b(dua)\s+(puluh)\b",
+    re.IGNORECASE,
+)
 _NUMBER_WORDS: dict[str, dict[str, str]] = {"en": _WORDS} | {
     lang: {word: str(n) for n, word in enumerate(words) if word != "-"}
     for lang, words in _FOREIGN_WORDS.items()
@@ -118,18 +132,22 @@ _NUMBER_WORDS: dict[str, dict[str, str]] = {"en": _WORDS} | {
 # Month names to English, whatever the sentence's language: none is a word of
 # another language that a date could hold.
 _MONTHS: dict[str, str] = {
-    **dict.fromkeys(("enero", "janeiro", "janvier", "januar"), "January"),
-    **dict.fromkeys(("febrero", "fevereiro", "février", "februar"), "February"),
-    **dict.fromkeys(("marzo", "março", "mars", "märz"), "March"),
+    **dict.fromkeys(("enero", "janeiro", "janvier", "januar", "januari"), "January"),
+    **dict.fromkeys(
+        ("febrero", "fevereiro", "février", "februar", "februari"), "February"
+    ),
+    **dict.fromkeys(("marzo", "março", "mars", "märz", "maret"), "March"),
     **dict.fromkeys(("abril", "avril"), "April"),
-    **dict.fromkeys(("mayo", "maio", "mai"), "May"),
+    **dict.fromkeys(("mayo", "maio", "mai", "mei"), "May"),
     **dict.fromkeys(("junio", "junho", "juin", "juni"), "June"),
     **dict.fromkeys(("julio", "julho", "juillet", "juli"), "July"),
-    **dict.fromkeys(("agosto", "août"), "August"),
+    **dict.fromkeys(("agosto", "août", "agustus"), "August"),
     **dict.fromkeys(("septiembre", "setiembre", "setembro", "septembre"), "September"),
     **dict.fromkeys(("octubre", "outubro", "octobre", "oktober"), "October"),
     **dict.fromkeys(("noviembre", "novembro", "novembre"), "November"),
-    **dict.fromkeys(("diciembre", "dezembro", "décembre", "dezember"), "December"),
+    **dict.fromkeys(
+        ("diciembre", "dezembro", "décembre", "dezember", "desember"), "December"
+    ),
 }
 _MONTH_RE = re.compile(
     r"\b(" + "|".join(sorted(map(re.escape, _MONTHS), key=len, reverse=True)) + r")\b",
@@ -188,6 +206,8 @@ def _tokens(text: str, language: str = "en") -> list[str]:
         text = _THOUSANDS.sub("", text)
     else:
         text = _DECIMAL_COMMA.sub(".", _DOT_THOUSANDS.sub("", text))
+    if language == "id":
+        text = _ID_COMPOUND.sub(lambda m: "".join(g for g in m.groups() if g), text)
     text = _PERCENT_WORDS.sub(" % ", text)
     text = _MINUS.sub(" minus ", text)
     # A French elision is a word of its own: "l'Élysée" is "l Élysée".
@@ -203,7 +223,9 @@ def _date(text: str) -> str | None:
     text = _MONTH_RE.sub(lambda m: _MONTHS[m.group(1).lower()], text)
     text = _DATE_LINKS.sub(" ", text)
     text = " ".join(_ORDINAL.sub(r"\1", text.replace(",", " ")).split())
-    text = re.sub(r"^(?:on|in|el|em|le|am)\s+", "", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"^(?:on|in|el|em|le|am|pada|tanggal)\s+", "", text, flags=re.IGNORECASE
+    )
     for fmt, shown in _DATE_FORMATS:
         try:
             return datetime.strptime(text, fmt).strftime(shown)

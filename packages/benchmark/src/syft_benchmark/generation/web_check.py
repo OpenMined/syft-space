@@ -95,6 +95,7 @@ _LANGUAGE_NAMES = {
     "it": "Italian",
     "pt": "Portuguese",
     "nl": "Dutch",
+    "id": "Indonesian",
 }
 # Earlier checks a pair's record keeps, the newest last.
 _HISTORY_KEPT = 10

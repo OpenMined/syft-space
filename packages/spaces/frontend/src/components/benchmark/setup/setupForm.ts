@@ -205,6 +205,8 @@ export interface SetupForm {
   windowDays: number
   datasetMode: string
   generateInCycle: boolean
+  /** URL sections whose articles get no questions: "/opinion/, /mundo/". */
+  excludedSections: string
   // step 2
   writer: string
   writeAtMost: number
@@ -408,6 +410,7 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     windowDays: num(probe, 'document_window_days'),
     datasetMode: str(probe, 'dataset_mode', FALLBACK.dataset_mode),
     generateInCycle: bool(probe, 'generate_in_cycle'),
+    excludedSections: strings(probe, 'excluded_url_sections').join(', '),
 
     writer: str(instrument, 'generator_model'),
     writeAtMost:
@@ -573,6 +576,7 @@ export function buildRequest(
   p('document_window_days', finite(form.windowDays, num(effProbe, 'document_window_days')))
   p('dataset_mode', form.datasetMode)
   p('generate_in_cycle', form.generateInCycle)
+  p('excluded_url_sections', parseDomainList(form.excludedSections))
   p('chunks_per_run', chunksForBudget(finite(form.writeAtMost, 1), pairsPerChunk, enabledKinds))
   p(
     'disabled_generators',

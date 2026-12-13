@@ -68,6 +68,8 @@ from syft_benchmark.report.search_pages import (
     queries_in,
     queries_text,
 )
+from syft_benchmark.retrieval.answer_hit import answer_shown
+from syft_benchmark.retrieval.archive_search import ARCHIVE_SEARCH
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE
 from syft_benchmark.runs.result_views import behavior_of
@@ -605,6 +607,7 @@ ANSWER_COLS = (
     Col("Retrieval rank", 9),
     Col("Retrieval shown", 9),
     Col("Shown assumed", 9),
+    Col("Answer shown", 9),
     Col("Latency (s)", 9),
     Col("Cost (USD)", 10),
     Col("Exa cost (USD)", 10),
@@ -645,6 +648,8 @@ class _Answer:
     question: str
     # The question's article address; "" — not known.
     article_url: str = ""
+    # ``QaPair.meta``: the gold evidence for ``answer_shown``.
+    meta: dict[str, Any] | None = None
 
 
 def _job_answers(session: Session, job_id: str) -> list[_Answer]:
@@ -673,6 +678,7 @@ def _job_answers(session: Session, job_id: str) -> list[_Answer]:
             generator or "",
             question or "",
             str(_dict(meta).get(URL_KEY) or ""),
+            _dict(meta),
         )
         for result, run, generator, question, meta in session.execute(stmt)
     ]
@@ -772,6 +778,16 @@ def _answer_rows(
         result.retrieval_rank,
         shown.value,
         True if shown.assumed else None,
+        (
+            answer_shown(
+                lead.meta,
+                result.retrieved,
+                context_docs=_dict(run.params).get("context_docs"),
+                context_source=run.context_source,
+            )
+            if result.retrieval_hit is not None
+            else None
+        ),
         result.latency_s,
         call.get("cost_usd"),
         exa_cost_of(audit),
@@ -953,6 +969,7 @@ def _run_rows(
         ["Challenge rounds", method.get("denial_rounds")],
         ["Repeats", method.get("repeats")],
     ]
+    rows += _archive_rows(_dict(method.get("archive_search")))
     for key, value in funnel.items():
         rows.append([f"Funnel: {key}", value])
 
@@ -966,6 +983,7 @@ def _run_rows(
         job_params.WEB_CHECK_MODEL,
         job_params.WEB_CHECK_JUDGE,
         job_params.JUDGE_PANEL,
+        ARCHIVE_SEARCH,
     }
     for key, value in params.items():
         if key not in shown:
@@ -989,6 +1007,27 @@ def _run_rows(
         values = seen[key]
         rows.append([f"Settings: {key}", values[0] if len(values) == 1 else values])
     return rows
+
+
+def _hybrid_text(search: dict[str, Any]) -> str | None:
+    """Hybrid search in words; None — no search recorded it."""
+    recorded = search.get("searches_recorded")
+    if not recorded:
+        return None
+    if search.get("hybrid") is not None:
+        return "yes" if search["hybrid"] else "no"
+    return f"{search.get('hybrid_searches')} of {recorded} searches"
+
+
+def _archive_rows(search: dict[str, Any]) -> list[list[Any]]:
+    """The archive search the run went by; blank where not recorded."""
+    return [
+        ["Archive: embedding model", search.get("embedding_model")],
+        ["Archive: hybrid search", _hybrid_text(search)],
+        ["Archive: chunks asked for", search.get("chunks_asked")],
+        ["Archive: chunks in the prompt", search.get("chunks_in_prompt")],
+        ["Archive: chunk text limit (chars)", search.get("chunk_max_chars")],
+    ]
 
 
 def _timing_rows(timing: dict[str, Any]) -> list[list[Any]]:

@@ -315,6 +315,10 @@ _HEADER_KEYS = frozenset(
         "updated_at",
         "type",
         "feed_id",
+        # Optional keys of the article saver (1.5.0).
+        "contributors",
+        "kind",
+        "reprint_of",
     }
 )
 

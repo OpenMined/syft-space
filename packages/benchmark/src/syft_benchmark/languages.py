@@ -90,6 +90,16 @@ _FUNCTION_WORDS: dict[str, str] = {
         zo onder wat waar omdat tussen tegen zou moet alleen haar hem ons mijn
         men toen nu veel zich want zonder sinds hoe wie
     """,
+    # Indonesian; the hedges ("sekitar", "hampir") carry no content either.
+    "id": """
+        yang dan di ke dari untuk dengan ini itu pada dalam tidak akan juga atau
+        adalah oleh sebagai karena ada telah sudah bisa dapat kami kita mereka
+        saya dia ia tersebut para bahwa namun tetapi tapi jika saat lebih masih
+        hanya belum agar sejak hingga sampai antara setelah sebelum kepada bagi
+        seperti secara harus sangat ketika serta pun lagi tak yakni yaitu
+        menjadi merupakan sekitar hampir sebanyak bahkan pernah sedang atas
+        terhadap tentang melalui tanpa maupun lalu kemudian
+    """,
 }
 
 STOP_WORDS: dict[str, frozenset[str]] = {
@@ -98,6 +108,75 @@ STOP_WORDS: dict[str, frozenset[str]] = {
 
 # The languages told apart, in the order of preference on a tie.
 LANGUAGES: tuple[str, ...] = tuple(STOP_WORDS)
+
+# Weekday names, Monday first, lowercase; each day may have several spellings.
+# Indonesian "minggu" is also "week": matched only capitalised (``weekday``).
+WEEKDAYS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "en": (
+        ("monday",), ("tuesday",), ("wednesday",), ("thursday",), ("friday",),
+        ("saturday",), ("sunday",),
+    ),
+    "es": (
+        ("lunes",), ("martes",), ("miércoles", "miercoles"), ("jueves",),
+        ("viernes",), ("sábado", "sabado"), ("domingo",),
+    ),
+    "pt": (
+        ("segunda-feira",), ("terça-feira", "terca-feira"), ("quarta-feira",),
+        ("quinta-feira",), ("sexta-feira",), ("sábado", "sabado"), ("domingo",),
+    ),
+    "fr": (
+        ("lundi",), ("mardi",), ("mercredi",), ("jeudi",), ("vendredi",),
+        ("samedi",), ("dimanche",),
+    ),
+    "de": (
+        ("montag",), ("dienstag",), ("mittwoch",), ("donnerstag",), ("freitag",),
+        ("samstag", "sonnabend"), ("sonntag",),
+    ),
+    "it": (
+        ("lunedì", "lunedi"), ("martedì", "martedi"), ("mercoledì", "mercoledi"),
+        ("giovedì", "giovedi"), ("venerdì", "venerdi"), ("sabato",),
+        ("domenica",),
+    ),
+    "nl": (
+        ("maandag",), ("dinsdag",), ("woensdag",), ("donderdag",), ("vrijdag",),
+        ("zaterdag",), ("zondag",),
+    ),
+    "ru": (
+        ("понедельник",), ("вторник",), ("среда", "среду"), ("четверг",),
+        ("пятница", "пятницу"), ("суббота", "субботу"), ("воскресенье",),
+    ),
+    "id": (
+        ("senin",), ("selasa",), ("rabu",), ("kamis",), ("jumat", "jum'at"),
+        ("sabtu",), ("minggu", "ahad"),
+    ),
+}  # fmt: skip
+
+# Weekday spellings that are also common words, matched only capitalised.
+_CAPITAL_ONLY = frozenset({"minggu"})
+
+# Every spelling with its day number (Monday 0).
+_WEEKDAY_NUMBERS: dict[str, int] = {
+    name: day
+    for days in WEEKDAYS.values()
+    for day, names in enumerate(days)
+    for name in names
+}
+# Any weekday, as a pattern; ``weekday`` reads a match.
+WEEKDAY_PATTERN = (
+    r"(?<![\w'-])(?:"
+    + "|".join(
+        re.escape(name) for name in sorted(_WEEKDAY_NUMBERS, key=len, reverse=True)
+    )
+    + r")(?![\w'-])"
+)
+
+
+def weekday(word: str) -> int | None:
+    """The day number of a weekday name (Monday 0), any known language."""
+    lowered = word.lower()
+    if lowered in _CAPITAL_ONLY and not word[:1].isupper():
+        return None
+    return _WEEKDAY_NUMBERS.get(lowered)
 
 
 def detect_language(

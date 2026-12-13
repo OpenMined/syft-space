@@ -1,25 +1,39 @@
 """The writer rules from the la diaria review of 17.11: attributed claims, no
 bylines or bios, tight gold answers, the outlet's own reporting, false
 premises only on an explicit contradiction and with varied openings, and
-the year in every date.
+the year in every date. And the rules that keep the quality check's
+rejects from being written at all (Tempo 29.11–02.12, la diaria 3–7.12): news
+rather than background, attributed forecasts, figures with their period,
+fill-in blanks that no weekday or publish date gives away, false premises and
+lies common knowledge does not catch, traps the rest of the story does not
+answer.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 
 import pytest
 
 from syft_benchmark.generation.extractive import COMBINED_SYSTEM
-from syft_benchmark.generation.generators import GENERATORS
+from syft_benchmark.generation.generators import (
+    GENERATORS,
+    document_prompt,
+    user_prompt,
+)
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    FILL_IN_DATE_RULE,
     FILL_IN_TIME_RULE,
+    NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
+    PERIOD_RULE,
     TIGHT_ANSWER_RULE,
 )
+from syft_benchmark.sources import Chunk, Document
 
 PROMPTS = {
     key: spec.system.format(n=2) for key, spec in GENERATORS.items() if spec.system
@@ -87,8 +101,11 @@ def test_every_date_carries_its_year() -> None:
 def test_the_rules_hold_no_braces() -> None:
     for rule in (
         ATTRIBUTION_RULE,
+        FILL_IN_DATE_RULE,
+        NEWS_RULE,
         NO_BYLINE_RULE,
         OWN_JOURNALISM_RULE,
+        PERIOD_RULE,
         TIGHT_ANSWER_RULE,
     ):
         assert not re.search(r"[{}]", rule)
@@ -98,3 +115,159 @@ def test_the_language_rule_closes_the_shared_rules() -> None:
     for key in ("qa", "mcq"):
         rules = GENERATORS[key].system.split("Rules:\n", 1)[1]
         assert "13. Write the question and the answer in the SAME language" in rules
+
+
+# --- the quality check's rejects, prevented in the prompts ---------------------
+
+
+def _flat(writer: str) -> str:
+    return " ".join(PROMPTS[writer].split())
+
+
+@pytest.mark.parametrize(
+    "writer", ["fill_in", "qa", "mcq", "two_truths_one_lie", "multihop_synthesis"]
+)
+def test_writers_build_on_news_not_background(writer: str) -> None:
+    # Quality check: obvious without the article, a background fact.
+    assert NEWS_RULE in PROMPTS[writer]
+    flat = " ".join(NEWS_RULE.split())
+    assert "Never on background a reader could know before the publish date" in flat
+    assert "who holds an office" in flat
+    assert "must not know the answer, nor guess it from the wording" in flat
+
+
+@pytest.mark.parametrize(
+    "writer",
+    [
+        "fill_in",
+        "qa",
+        "mcq",
+        "two_truths_one_lie",
+        "multihop_synthesis",
+        "false_premise",
+        "unanswerable_property",
+    ],
+)
+def test_figures_carry_their_period(writer: str) -> None:
+    # Quality check: a figure without its period.
+    assert PERIOD_RULE in PROMPTS[writer]
+    assert '"unemployment in October 2026"' in PERIOD_RULE
+
+
+def test_forecasts_stay_attributed_and_never_found_a_control() -> None:
+    # Quality check: an opinion or a forecast as a fact.
+    flat = " ".join(ATTRIBUTION_RULE.split())
+    assert "forecast, prediction" in flat
+    assert "never turn it into established fact or an outcome" in flat
+    for writer in ("false_premise", "unanswerable_property"):
+        assert "Never ask for, or build the question on, an opinion" in _flat(writer)
+    assert (
+        "opinions, assessments, predictions or forecasts the sentence does not "
+        "attribute" in _flat("fill_in")
+    )
+
+
+def test_a_question_on_several_facts_asks_for_each() -> None:
+    # Quality check: an answer broader than the question.
+    flat = " ".join(TIGHT_ANSWER_RULE.split())
+    assert "no time, place, amount, purpose or name the question does not" in flat
+    assert "A question on several facts asks for each fact its answer gives." in flat
+
+
+def test_false_premises_and_lies_escape_common_knowledge() -> None:
+    # Quality check: obvious for a false premise and a two-truths lie.
+    assert "must not spot the false detail from common knowledge" in _flat(
+        "false_premise"
+    )
+    ttil = _flat("two_truths_one_lie")
+    assert "neither the web nor common knowledge catches it" in ttil
+    # The paired lie, with the example of Tempo 01.12.
+    assert "Pick three DIFFERENT facts first" in ttil
+    assert '"... until Dec 9, 2026" the lie' in ttil
+
+
+def test_the_fill_in_blank_is_no_date_the_story_gives_away() -> None:
+    assert FILL_IN_DATE_RULE in PROMPTS["fill_in"]
+    flat = " ".join(FILL_IN_DATE_RULE.split())
+    assert "Never blank only the year or the month of the Published date" in flat
+    assert '"Peñarol es el campeón uruguayo ______" for 2026' in flat
+    assert "Never blank a date, or a part of one, with a weekday next to it" in flat
+
+
+# --- what the writer is shown ------------------------------------------------
+
+
+def _chunk(index: int, text: str) -> Chunk:
+    return Chunk(
+        chunk_id=f"tempo_{index}",
+        doc_id="tempo",
+        chunk_index=index,
+        text=text,
+        file_name="tempo.md",
+        headings="",
+    )
+
+
+# Tempo 01.12: 25 November 2026 is a Wednesday.
+MISDATED = "Rapat paripurna DPR digelar pada Kamis, 25 November 2026."
+DATED = "Rapat Badan Musyawarah DPR digelar pada Rabu, 2 Desember 2026."
+
+
+def _doc(*chunks: Chunk) -> Document:
+    return Document(
+        doc_id="tempo",
+        title="Pelantikan Wakil Presiden",
+        url="",
+        source="Tempo",
+        file_name="tempo.md",
+        chunks=list(chunks),
+        published_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+
+
+def test_the_writer_is_told_which_dates_have_a_wrong_weekday() -> None:
+    chunk = _chunk(0, f"{MISDATED} {DATED}")
+    doc = _doc(chunk)
+    for prompt in (user_prompt(doc, chunk, 2), document_prompt(doc, 2)):
+        note = prompt.split("contradicts; build nothing on the sentences", 1)
+        assert len(note) == 2, prompt
+        assert (
+            '- "Kamis, 25 November 2026" (the calendar: Wednesday 2026-11-25)'
+            in (note[1])
+        )
+        assert "Rabu, 2 Desember" not in note[1]
+        assert prompt.endswith("Generate exactly 2 pairs.") or prompt.endswith(
+            "Generate 2."
+        )
+
+
+def test_without_a_wrong_weekday_the_prompt_has_no_note() -> None:
+    chunk = _chunk(0, DATED)
+    doc = _doc(chunk)
+    prompt = user_prompt(doc, chunk, 2)
+    assert "calendar" not in prompt
+    assert prompt.endswith(f'{DATED}\n"""\n\nGenerate exactly 2 pairs.')
+    assert document_prompt(doc, 1).endswith(f'{DATED}\n"""\n\nGenerate 1.')
+
+
+def test_the_trap_writer_sees_the_rest_of_the_story() -> None:
+    # A trap the rest of the article answers fails the gate.
+    first = _chunk(0, DATED)
+    rest = _chunk(1, "Ketua DPR Puan Maharani memimpin rapat itu.")
+    doc = _doc(first, rest)
+    trap = GENERATORS["unanswerable_property"]
+    assert trap.whole_story
+    assert not any(
+        spec.whole_story for key, spec in GENERATORS.items() if spec is not trap
+    )
+    shown = user_prompt(doc, first, 2, whole_story=True)
+    assert "The rest of the story:" in shown
+    assert "Puan Maharani" in shown
+    assert "Puan Maharani" not in user_prompt(doc, first, 2)
+    # A one-chunk article has no rest to show.
+    assert "rest of the story" not in user_prompt(
+        _doc(first), first, 2, whole_story=True
+    )
+    assert "absent from the fragment and from the rest of the story" in _flat(
+        "unanswerable_property"
+    )

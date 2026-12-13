@@ -36,22 +36,41 @@ FILL_IN_TIME_RULE = (
     '"the reviewer" or "the author" without a name.'
 )
 
+# A weekday next to a blanked date, or the publication year or month as the
+# blank, gives the answer away (``weekdays.py`` drops what is still written).
+FILL_IN_DATE_RULE = (
+    "Never blank only the year or the month of the Published date in the "
+    'header: a reader of the news guesses it ("Peñarol es el campeón uruguayo '
+    '______" for 2026). Never blank a date, or a part of one, with a weekday '
+    'next to it ("pada Rabu sore, ______", "on Wednesday, ______"): the '
+    "weekday and the story's date give it away."
+)
+
 # "According to the article" stays forbidden by the standalone rule; a claim's
 # own source is not.
 ATTRIBUTION_RULE = (
-    "Keep a claim, estimate, accusation or opinion attributed to the person "
-    "or body that makes it (\"according to Ana Pérez, Uruguay's minister of "
-    'economy, ...", "según el Ministerio de Economía de Uruguay, ..."); never '
-    "turn it into established fact. In a column, opinion or analysis piece "
+    "Keep a claim, estimate, forecast, prediction, accusation or opinion "
+    'attributed to the person or body that makes it ("according to Ana '
+    'Pérez, Uruguay\'s minister of economy, ...", "según el Ministerio de '
+    'Economía de Uruguay, ..."); never turn it into established fact or an '
+    'outcome ("the reform will fail", "the candidate may still win"). In a '
+    "column, opinion or analysis piece "
     "the writer the header names makes its own claims (\"Tech Policy Press's "
     'Natalia Viana argued that ...").'
 )
 
 # Bylines and author bios are on the author's profile pages: the web answers
-# them without the corpus.
+# them without the corpus. The newsroom's own work is not news, and "did not
+# respond to the request" is no fact at all (``newsroom.py`` drops it).
 NO_BYLINE_RULE = (
     "Never ask about the story's author, byline or signature, the writer's "
-    "biography, or the outlet's staff, contact or subscription lines."
+    "biography, or the outlet's staff, contact or subscription lines. Never "
+    "ask about the newsroom's own work: which of its journalists covered "
+    "what, where they went, how the outlet gathered, checked or planned a "
+    "story, how it reached its sources, what tools it used, or when it "
+    "published earlier stories. Never make the answer that someone did not "
+    "respond to, could not be reached for or declined the outlet's request "
+    "for comment; ask about what the sources said or did."
 )
 
 # The corpus is only worth measuring on what the outlet reported itself.
@@ -66,5 +85,30 @@ OWN_JOURNALISM_RULE = (
 # A gold answer padded with background is judged against more than was asked.
 TIGHT_ANSWER_RULE = (
     "The answer gives exactly what the question asks and nothing more: no "
-    "background, no second fact, no explanation unless the question asks why."
+    "time, place, amount, purpose or name the question does not ask for, no "
+    "background, no explanation unless the question asks why. A question on "
+    "several facts asks for each fact its answer gives."
+)
+
+# The quality check rejects a background fact and an answer known without the
+# story (``quality_check.BACKGROUND``, ``OBVIOUS``).
+NEWS_RULE = (
+    "Build every question, statement and blank on news only this story "
+    "reports: its own figures, named sources, quotes or inside details. Never "
+    "on background a reader could know before the publish date (where a "
+    "place is, who holds an office, a party, a law's number, the date or "
+    "result of an earlier event, a figure an agency or a company had already "
+    "published) or on what other outlets also covered. A well-informed reader "
+    "who has not read the story must not know the answer, nor guess it from "
+    "the wording."
+)
+
+# A figure that changes over time fits any period unless it names its own
+# (``quality_check.NO_PERIOD``).
+PERIOD_RULE = (
+    "Give a figure that changes over time (inflation, growth, unemployment, a "
+    "price or rate, a share, a total, a poll result, a ranking) with the date "
+    'or period it is for ("unemployment in October 2026", "2026 growth"); '
+    "where the text gives none, build nothing on the figure. A count of one "
+    'event ("the fire killed 12 people") needs none.'
 )

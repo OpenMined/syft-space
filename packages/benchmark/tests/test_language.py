@@ -86,6 +86,16 @@ PARAGRAPHS: dict[str, list[str]] = {
         "router het token en stuurt het door naar het geconfigureerde model, dat "
         "een antwoord geeft met de bronnen die het heeft gebruikt.",
     ],
+    "id": [
+        "Dewan kota menyetujui anggaran baru pada hari Selasa setelah perdebatan "
+        "panjang tentang biaya transportasi umum. Wali kota mengatakan bahwa "
+        "rencana itu akan mengurangi keterlambatan dan sebagian besar dana akan "
+        "digunakan untuk bus, bukan untuk jalan baru.",
+        "Layanan ini menyimpan metadata endpoint di dalam basis data PostgreSQL. "
+        "Ketika sebuah permintaan masuk, router memeriksa token dan meneruskannya "
+        "ke model yang telah dikonfigurasi, yang kemudian memberikan jawaban "
+        "dengan sumber yang digunakan.",
+    ],
 }
 
 
@@ -108,6 +118,8 @@ QUESTIONS: dict[str, str] = {
     "para os ______ e não para novas estradas.",
     "nl": "Fill in the blank: De burgemeester zei dat het meeste geld naar ______ "
     "gaat en niet naar nieuwe wegen.",
+    "id": "Fill in the blank: Wali kota mengatakan bahwa sebagian besar dana itu "
+    "akan digunakan untuk ______ dan bukan untuk jalan baru.",
 }
 
 

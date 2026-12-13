@@ -38,6 +38,7 @@ from syft_benchmark.config import (
     Settings,
     SpaceConfig,
     StatusReason,
+    excluded_section,
     get_settings,
 )
 from syft_benchmark.db import ProcessedUnit, QaPair, session_scope
@@ -46,14 +47,16 @@ from syft_benchmark.generation import (
     decisions,
     entities,
     gold,
+    newsroom,
     quality_check,
     recorded,
     repeats,
+    weekdays,
     writer_log,
     yearless,
 )
 from syft_benchmark.generation.article_dates import article_stamp, backfill
-from syft_benchmark.generation.control import Retriever
+from syft_benchmark.generation.control import ArticleText, Retriever
 from syft_benchmark.generation.extractive import (
     COMBINED_SYSTEM,
     Masked,
@@ -107,6 +110,7 @@ from syft_benchmark.llm import (
 )
 from syft_benchmark.llm.roles import web_search_for
 from syft_benchmark.sources import ChromaClient, Chunk, Document, load_documents
+from syft_benchmark.sources.chroma import without_overlap
 
 # Headroom on the answer cap over the computed length of the items. A reasoning
 # model spends output tokens before it prints the JSON, and a reply cut off
@@ -716,14 +720,15 @@ def _drop_repeats(
     chunk_id: str,
     outcome: _Outcome,
     conf: Settings,
+    ledger: repeats.Ledger | None = None,
 ) -> None:
-    """Reject the unit's questions that ask a fact another question of the
-    article already asks (``repeats.py``): one stored in the cohort, or one
-    earlier in this unit. Moved into ``outcome.rejected`` with the reason
-    added to the kind's drops."""
+    """Reject the unit's questions that ask a fact another question already
+    asks (``repeats.py``): one stored in the cohort (``ledger``, read afresh
+    when None), or one earlier in this unit. Moved into ``outcome.rejected``
+    with the reason added to the kind's drops."""
     if not any(good for good, _ in outcome.pairs.values()):
         return
-    facts = repeats.stored_facts(space, cohort, doc.doc_id, conf)
+    facts = (ledger or repeats.Ledger(space, cohort, conf)).facts(doc.doc_id)
     for key, (good, dropped) in outcome.pairs.items():
         kept: list[Pair] = []
         for pair in good:
@@ -736,7 +741,9 @@ def _drop_repeats(
                 chunk_id,
                 control=GENERATORS[key].is_control,
             )["evidence"]
-            fact = repeats.fact_of(key, pair.question, pair.answer, pair.meta, evidence)
+            fact = repeats.fact_of(
+                key, pair.question, pair.answer, pair.meta, evidence, doc_id=doc.doc_id
+            )
             twin = repeats.first_repeat(fact, facts) if fact is not None else None
             if twin is None:
                 kept.append(pair)
@@ -844,7 +851,7 @@ def _run_llm_generator(
         prompt = document_prompt(doc, tasks)
     else:
         assert chunk is not None
-        prompt = user_prompt(doc, chunk, tasks)
+        prompt = user_prompt(doc, chunk, tasks, whole_story=generator.whole_story)
     passage = writer_passage(doc, chunk)
 
     # A single long item starts from the shared answer ceiling: from a
@@ -1052,6 +1059,36 @@ def _queues(
     return queues
 
 
+def article_reader(space: SpaceConfig, conf: Settings, collection: str) -> ArticleText:
+    """A source article's whole text by its id, every chunk, for the trap gate.
+
+    The index is read once, on the first call: only a trap question needs it.
+    """
+    lock = threading.Lock()
+    texts: dict[str, str] | None = None
+
+    def read(doc_id: str) -> str:
+        nonlocal texts
+        with lock:
+            if texts is None:
+                client = ChromaClient(space, conf)
+                collection_id = client.collection_id(collection)
+                documents = (
+                    load_documents(client, collection_id, min_chars=0)
+                    if collection_id is not None
+                    else []
+                )
+                texts = {
+                    doc.doc_id: "\n".join(
+                        without_overlap([chunk.text for chunk in doc.chunks])
+                    )
+                    for doc in documents
+                }
+            return texts.get(doc_id, "")
+
+    return read
+
+
 def _settle_kinds(
     report: GenerationReport,
     queues: Sequence[_Queue],
@@ -1112,6 +1149,7 @@ class _Build:
         latch: Latch,
         screen: bool,
         retrieve: Retriever | None,
+        articles: ArticleText | None = None,
         on_unit: Callable[[str, int, int, int], None] | None,
         on_progress: Callable[[str], None] | None,
         measure: Measure | None = None,
@@ -1144,6 +1182,7 @@ class _Build:
                 on_verdict=self.tell,
                 job_id=job,
                 measure=measure,
+                articles=articles,
             )
             if screen
             else None
@@ -1157,6 +1196,8 @@ class _Build:
         self.built: dict[str, list[str]] = {}
         self._check_pool: ThreadPoolExecutor | None = None
         self.entity_memory = entities.Memory()
+        # The stored questions new ones are compared with for repeated facts.
+        self.ledger = repeats.Ledger(space.key, cohort, conf)
 
     def called_off(self) -> bool:
         """Whether to stop before the next unit. Said once, in the report."""
@@ -1241,6 +1282,12 @@ class _Build:
         for key in made:
             made[key], undated = yearless.screen(key, made[key], published)
             bad[key] += undated
+            made[key], misdated = weekdays.screen(
+                key, made[key], published, doc, chunk.chunk_id if chunk else ""
+            )
+            bad[key] += misdated
+            made[key], unanswered = newsroom.screen(key, made[key])
+            bad[key] += unanswered
         made, unclear, check = _screen_entities(
             made, conf, self.provider, self.slots.hold, memory=self.entity_memory
         )
@@ -1320,7 +1367,15 @@ class _Build:
         unit_id = chunk.chunk_id if chunk is not None else doc.doc_id
         shown = chunk.chunk_id[:10] if chunk is not None else doc.title[:24]
         stored_as = unit_id if chunk is not None else f"doc:{doc.doc_id}"
-        _drop_repeats(self.space.key, self.cohort, doc, stored_as, outcome, self.conf)
+        _drop_repeats(
+            self.space.key,
+            self.cohort,
+            doc,
+            stored_as,
+            outcome,
+            self.conf,
+            self.ledger,
+        )
         lost: dict[str, list[Dropped]] = {}
         for key, (good, bad) in outcome.pairs.items():
             lost[key] = list(outcome.drafts.get(key, ()))
@@ -1682,6 +1737,15 @@ def generate_for_space(
             )
         if not documents:
             report.notes.append("there is not a single document in the window")
+    sections = conf.excluded_url_sections
+    if sections:
+        kept = [doc for doc in documents if not excluded_section(doc.url, sections)]
+        if len(kept) < len(documents):
+            report.notes.append(
+                f"excluded URL sections ({', '.join(sections)}): "
+                f"{len(documents) - len(kept)} articles left out"
+            )
+        documents = kept
 
     extractive = tuple(s.key for s in specs if s.key in EXTRACTIVE_KEYS)
     scoped = doc_ids is not None
@@ -1732,6 +1796,7 @@ def generate_for_space(
         latch=Latch(should_stop),
         screen=screen,
         retrieve=retrieve,
+        articles=article_reader(space, conf, name) if retrieve else None,
         on_unit=on_unit,
         on_progress=on_progress,
         measure=measure,
@@ -1867,6 +1932,11 @@ def filter_and_rotate(
         job_id=job_id,
         documents=doc_ids,
         measure=measure,
+        articles=(
+            article_reader(space, conf, collection or space.collection or space.key)
+            if retrieve
+            else None
+        ),
     )
     rechecked = report.web is not None and report.web.rechecked > 0
     if (

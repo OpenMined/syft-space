@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from syft_benchmark.config import JobKind, JobPhase, JobState, Settings, SpaceConfig
 from syft_benchmark.control import combined, comparisons, reask
-from syft_benchmark.control.check import resolve_documents
+from syft_benchmark.control.check import embedding_model, resolve_documents
 from syft_benchmark.control.compose import merge, settings_for
 from syft_benchmark.control.schemas import (
     FilterRequest,
@@ -43,8 +43,10 @@ from syft_benchmark.db.models import (
 from syft_benchmark.db.run_cache import invalidate_run
 from syft_benchmark.db.session import session_scope
 from syft_benchmark.generation import decisions, filter_and_rotate
+from syft_benchmark.generation.rotation import pin_window
 from syft_benchmark.llm.cost import CostMeter, cost_meter, meter_for, openrouter_spend
 from syft_benchmark.report import job_params, run_view
+from syft_benchmark.retrieval import archive_search
 from syft_benchmark.runs import comparison as comparison_runner
 from syft_benchmark.runs import endpoint_retriever, judge_pending, space_profile
 from syft_benchmark.runs.parallel import OWNER_STOP, Progress
@@ -652,6 +654,8 @@ def _execute_pipeline(
     # below describe an evaluation that did not happen and have no business
     # existing for this one; nor has a search profile.
     want_evaluate = request.evaluate if request.evaluate is not None else True
+    # The window is fixed here, so the snapshot records the one the run uses.
+    node_conf = pin_window(node_conf)
     _snapshot(
         job_id,
         {
@@ -659,6 +663,7 @@ def _execute_pipeline(
             **job_params.dataset_snapshot(node_conf, scoped=bool(request.documents)),
             **job_params.fingerprint(node_conf),
             **(space_profile.profile_snapshot(space) if want_evaluate else {}),
+            **archive_search.snapshot(node_conf, embedding_model(space, node_conf)),
         },
         base_settings,
     )
@@ -816,6 +821,7 @@ def _execute_reask(
             job_params.SETTINGS_SNAPSHOT: snapshot,
             job_params.SETTINGS_HASH: found.settings_hash,
             **space_profile.profile_snapshot(space),
+            **archive_search.snapshot(conf, embedding_model(space, conf)),
         },
         base_settings,
     )

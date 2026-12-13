@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from loguru import logger
+
 from syft_benchmark.config import (
     ARM_LETTER,
     ExternalCallBlocked,
@@ -27,6 +29,7 @@ from syft_benchmark.llm import (
     configured_providers,
 )
 from syft_benchmark.llm.roles import exa_refusal
+from syft_benchmark.retrieval.archive_search import collection_model
 from syft_benchmark.runs.endpoint import endpoint_mode
 from syft_benchmark.runs.execute import blocker_code
 from syft_benchmark.sources import ChromaClient, ChromaError, load_documents
@@ -156,6 +159,18 @@ def articles_in_window(space: SpaceConfig, settings: Settings) -> WindowCount:
     except ChromaError as exc:
         raise IndexUnreachable(str(exc)) from exc
     return window_count({doc.doc_id: doc.dated_at for doc in documents}, settings)
+
+
+def embedding_model(space: SpaceConfig, settings: Settings) -> str | None:
+    """The model the target's collection was embedded with, from the
+    collection's metadata (no chunk is read); None when it cannot be read.
+    Never raises: a launch does not fail for its record."""
+    try:
+        collections = ChromaClient(space, settings).collections()
+    except Exception as exc:  # noqa: BLE001 - an unreadable index is "unknown"
+        logger.warning(f"{space.key}: the embedding model was not read: {exc}")
+        return None
+    return collection_model(collections, space.collection or space.key)
 
 
 def resolve_documents(

@@ -547,12 +547,12 @@ def test_writers_ask_about_facts_only_this_story_has() -> None:
     def flat(key: str) -> str:
         return " ".join(GENERATORS[key].system.format(n=2).split())
 
-    rule = "Build each question on a fact that only this story reports"
+    rule = "Build every question, statement and blank on news only this story"
     for key in ("qa", "mcq", "multihop_synthesis", "two_truths_one_lie"):
         assert rule in flat(key)
     assert "each must be contradicted by it" in flat("mcq")
-    assert "a detail only this story reports, so the web can't" in flat(
-        "two_truths_one_lie"
+    assert "Change a detail only this story reports, so that neither the web" in (
+        flat("two_truths_one_lie")
     )
     combined = " ".join(COMBINED_SYSTEM.format(n=2).split())
     assert combined.split(" Respond with ONLY")[0].endswith("- Use each sentence once.")

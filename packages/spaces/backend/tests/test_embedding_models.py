@@ -86,8 +86,9 @@ class TestRegistry:
         }
         assert get_embedding_model(E5_LARGE).hf_options() == {}
 
-    def test_default_and_legacy_are_the_model_the_store_used_before(self):
-        assert DEFAULT_EMBEDDING_MODEL == E5_LARGE
+    def test_new_datasets_take_bge_m3_and_old_ones_keep_e5_large(self):
+        assert DEFAULT_EMBEDDING_MODEL == BGE_M3
+        assert get_embedding_model(DEFAULT_EMBEDDING_MODEL).sparse
         assert LEGACY_EMBEDDING_MODEL == E5_LARGE
 
     def test_an_unknown_name_is_refused_with_the_choices(self):

@@ -124,12 +124,37 @@ def parse_period(text: str) -> int:
     return count * unit
 
 
-def window_start(settings: Settings, *, now: datetime | None = None) -> datetime | None:
-    """The boundary of the freshness window, or None if there is no window."""
+def window_bounds(
+    settings: Settings, *, now: datetime | None = None
+) -> tuple[datetime, datetime] | None:
+    """The freshness window: ``document_window_days`` days back from its end,
+    or None if there is no window.
+
+    The end is the launch moment (``document_window_end``, pinned by
+    ``pin_window``; else ``now``). Documents dated after it are not cut: a
+    whole-day date is its last moment.
+    """
     days = settings.document_window_days
     if days <= 0:
         return None
-    return (now or datetime.now(UTC)) - timedelta(days=days)
+    end = settings.document_window_end or now or datetime.now(UTC)
+    return end - timedelta(days=days), end
+
+
+def window_start(settings: Settings, *, now: datetime | None = None) -> datetime | None:
+    """The boundary of the freshness window, or None if there is no window."""
+    bounds = window_bounds(settings, now=now)
+    return bounds[0] if bounds else None
+
+
+def pin_window(settings: Settings, *, now: datetime | None = None) -> Settings:
+    """The settings with the window's end fixed to the launch moment, so the
+    build and the rotation of one launch count from the same moment. Already
+    pinned, or no window — returned as they are."""
+    if settings.document_window_end is not None or settings.document_window_days <= 0:
+        return settings
+    end = now or datetime.now(UTC)
+    return settings.model_copy(update={"document_window_end": end})
 
 
 def fresh_ids(

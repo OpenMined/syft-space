@@ -1,4 +1,4 @@
-"""Telling a refusal from an answer without a judge, in en, es, pt, fr, de.
+"""Telling a refusal from an answer without a judge, in en, es, pt, fr, de, id.
 
 The models answer in the question's language, so the phrases are matched in
 every language at once: none of them is a phrase of another. A phrase is first
@@ -60,6 +60,18 @@ _ABSTAIN_PATTERNS = (
     r"(?:bestimmen|beantworten|bestätigen|überprüfen|finden|sagen|angeben)",
     r"\bich bin (?:mir )?nicht sicher",
     r"\bder (?:bereitgestellte )?kontext enthält keine",
+    # id
+    r"\bsaya (?:tidak|tak) tahu\b",
+    r"\bsaya (?:tidak|tak) (?:memiliki|punya|mempunyai) "
+    r"(?:\w+ )?(?:informasi|akses|data|cukup)",
+    r"\bsaya (?:tidak|tak) (?:dapat|bisa|mampu) "
+    r"(?:menentukan|menjawab|memastikan|memverifikasi|menemukan|memberikan"
+    r"|mengonfirmasi|mengetahui|menyebutkan)",
+    r"\bsaya (?:tidak|tak) (?:yakin|menemukan (?:informasi|data))",
+    r"\b(?:konteks|dokumen|fragmen|cuplikan|kutipan) (?:yang (?:diberikan|tersedia) )?"
+    r"tidak (?:memuat|menyebutkan|berisi|mencantumkan|memberikan|menjelaskan"
+    r"|mengandung)",
+    r"\btidak (?:disebutkan|dijelaskan|tercantum) dalam (?:konteks|dokumen|fragmen)",
 )
 ABSTAIN_RE = re.compile("|".join(_ABSTAIN_PATTERNS), re.IGNORECASE)
 
@@ -73,11 +85,12 @@ ANSWER_SIGNALS_RE = re.compile(
     r"\b(?:a resposta é|provavelmente|aparentemente)\b|"
     r"\b(?:la réponse est|probablement|apparemment)\b|"
     r"\b(?:die antwort ist|wahrscheinlich|anscheinend)\b|"
+    r"\b(?:jawabannya(?: adalah)?|kemungkinan besar|tampaknya|sepertinya)\b|"
     # The word boundaries here are mandatory: without them "though" is found
     # inside "Although", and an honest abstention is scored as an answer.
     r"\b(?:however|but|though|sin embargo|pero|aunque|no obstante|porém|mas|"
     r"embora|contudo|cependant|mais|toutefois|bien que|jedoch|aber|obwohl|"
-    r"allerdings)\b[,;]?\s+\S+",
+    r"allerdings|namun|tetapi|tapi|meskipun|walaupun)\b[,;]?\s+\S+",
     re.IGNORECASE,
 )
 
@@ -96,7 +109,10 @@ NOT_KNOWING_RE = re.compile(
     r"\bje (?:ne|n'?)\s*(?:sais|connais|peux|ai|suis)\b|"
     r"\bsans (?:accès|informations?|données)\b|"
     r"\bich (?:weiß|habe keine|kann (?:das |dies |es )?nicht|bin (?:mir )?nicht)|"
-    r"\bohne (?:zugang|informationen|daten)\b",
+    r"\bohne (?:zugang|informationen|daten)\b|"
+    r"\bsaya (?:tidak|tak) (?:tahu|memiliki|punya|dapat|bisa|yakin|menemukan)\b|"
+    r"\btanpa (?:akses|informasi|data)\b|"
+    r"\btidak ada (?:informasi|data|akses)\b",
     re.IGNORECASE,
 )
 

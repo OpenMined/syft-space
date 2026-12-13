@@ -52,6 +52,18 @@
         <ChoiceSelect id="bm-mode" v-model="form.datasetMode" :choices="DATASET_MODES" />
       </SettingRow>
       <SettingRow
+        label="Sections to skip"
+        help="Address sections whose articles get no questions, such as /opinion/. Empty: none."
+        for-id="bm-sections"
+      >
+        <Input
+          id="bm-sections"
+          v-model="form.excludedSections"
+          placeholder="/opinion/, /mundo/"
+          class="w-70"
+        />
+      </SettingRow>
+      <SettingRow
         label="Write new questions before each run"
         help="Turn off only if questions are added another way."
         for-id="bm-cycle"

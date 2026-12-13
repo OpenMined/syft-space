@@ -12,7 +12,11 @@ import uuid
 from typing import Any, ClassVar
 
 from syft_space.components.dataset_types.interfaces import IngestableDatasetType
-from syft_space.components.embeddings.registry import DEFAULT_EMBEDDING_MODEL
+from syft_space.components.embeddings.registry import (
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_SPARSE_HYBRID_MODE,
+    EMBEDDING_MODELS,
+)
 from syft_space.components.vector_stores.chromadb_local.chromadb_vector_store import (
     ChromaDBLocalVectorStore,
 )
@@ -32,7 +36,8 @@ class ChromaDBLocalBinding(IngestableDatasetType):
         """Generate a ``collectionName`` if missing, then validate per axis.
 
         On create, index settings left out are written in as resolved now, so
-        a later change of default never moves an existing dataset; an edit
+        a later change of default never moves an existing dataset; so is the
+        hybrid mode: ``sparse`` for a model with sparse weights. An edit
         that clears the chunk size pins the model's default the same way. A
         dataset stored without a model predates the settings and resolves to
         the legacy model and chunking, so nothing is pinned for it.
@@ -44,6 +49,13 @@ class ChromaDBLocalBinding(IngestableDatasetType):
         creating = previous is None
         if creating and _missing(configuration, "embeddingModel", "embedding_model"):
             configuration["embeddingModel"] = DEFAULT_EMBEDDING_MODEL
+        if creating and _missing(configuration, "hybridMode", "hybrid_mode"):
+            model = configuration.get("embeddingModel") or configuration.get(
+                "embedding_model"
+            )
+            spec = EMBEDDING_MODELS.get(str(model))
+            if spec is not None and spec.sparse:
+                configuration["hybridMode"] = DEFAULT_SPARSE_HYBRID_MODE
         await super().validate_configuration(configuration, previous=previous)
         if not _missing(configuration, "embeddingModel", "embedding_model"):
             cls._pin_chunking(configuration)

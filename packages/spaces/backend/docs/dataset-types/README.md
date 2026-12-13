@@ -91,7 +91,7 @@ Index settings:
 
 | Field | Default | What it does |
 | --- | --- | --- |
-| `embeddingModel` | `intfloat/multilingual-e5-large` | Model that embeds chunks and queries; sets the vector size |
+| `embeddingModel` | `BAAI/bge-m3` | Model that embeds chunks and queries; sets the vector size |
 | `chunkSize` | 256, or the model's window if smaller | Chunk length in the model's own tokens, overlap included |
 | `chunkOverlap` | `0` | Tokens each chunk repeats from the end of the one before it |
 | `hnswConstructionEf` | Chroma's (100) | Candidates kept while building the HNSW graph |
@@ -102,7 +102,7 @@ Search settings:
 | Field | Default | What it does |
 | --- | --- | --- |
 | `hnswSearchEf` | Chroma's (100) | Candidates examined per query; higher finds more of the true nearest chunks, slower |
-| `hybridMode` | `off` | `bm25` or `sparse`: adds a word match to the vector search ([Hybrid search](#hybrid-search)) |
+| `hybridMode` | `sparse` for a new dataset whose model has sparse weights (bge-m3), else `off` | `bm25` or `sparse`: adds a word match to the vector search ([Hybrid search](#hybrid-search)) |
 | `rrfK` | 60 | Rank constant of the fusion |
 | `hybridLexicalWeight` | 1 | Weight of the word match against the vector's 1 |
 
@@ -121,7 +121,7 @@ settings: each query sends them (defaults 5 and 0.5).
 - A chunk plus the model's prefix must fit the window; a larger `chunkSize`
   is refused. Tables (CSV, XLSX) are sized by an approximate counter.
 - Settings left out are written into the dataset at creation, so a later change
-  of default does not move it. A dataset created before these settings existed
+  of default does not move it; `hybridMode` too, when the model has sparse weights. A dataset created before these settings existed
   has none stored: it embeds with `intfloat/multilingual-e5-large` and keeps
   the original chunking — 256 tokens of the `all-MiniLM-L6-v2` tokenizer, no
   overlap — so new items match the chunks already in its collection.
