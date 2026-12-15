@@ -20,6 +20,7 @@ the retry and truncation logic would diverge.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,7 @@ from loguru import logger
 
 from syft_benchmark.config import Settings, SpaceConfig
 from syft_benchmark.llm import Provider, chat, cost
+from syft_benchmark.llm.exa import SearchTool
 from syft_benchmark.llm.web_search import search_mechanism
 from syft_benchmark.runs.endpoint import RETRIEVAL_ONLY_TOKENS, ask_endpoint
 from syft_benchmark.runs.timing import ANSWER, CallClock
@@ -62,6 +64,11 @@ class Pool:
         self.endpoint_limit = settings.endpoint_concurrency
         self._model = asyncio.Semaphore(self.model_limit)
         self._endpoint = asyncio.Semaphore(self.endpoint_limit)
+        # The same lane for endpoint calls made from inside a worker thread
+        # (the search tool's searches, made while a model call runs): every
+        # endpoint call takes a slot here, so the node sees no more than
+        # ``endpoint_limit`` at once whichever way it was called.
+        self._endpoint_slots = threading.BoundedSemaphore(self.endpoint_limit)
         self._storage = asyncio.Semaphore(_STORAGE_LANE)
         # As many threads as calls allowed in flight: the asyncio default is
         # sized by cores and would become a second, undeclared ceiling. The
@@ -83,7 +90,14 @@ class Pool:
         self, fn: Callable[..., T], *args: Any, **kwargs: Any
     ) -> T:
         """Make a call to the endpoint under test."""
-        return await self._offload(self._endpoint, fn, *args, **kwargs)
+        return await self._offload(
+            self._endpoint, self.in_endpoint_slot, fn, *args, **kwargs
+        )
+
+    def in_endpoint_slot[T](self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Call the endpoint from a worker thread, within the endpoint lane."""
+        with self._endpoint_slots:
+            return fn(*args, **kwargs)
 
     async def to_storage[T](self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """Write a result to the database.
@@ -144,11 +158,20 @@ class RunCache:
         self._endpoint: dict[tuple[str, str], _Cached] = {}
         self._answers: dict[
             tuple[
-                str, str, str, str, tuple[str, str, int, int, tuple[str, ...]] | None
+                str,
+                str,
+                str,
+                str,
+                tuple[str, str, int, int, tuple[str, ...]] | None,
+                tuple[Any, ...],
             ],
             tuple[str, dict[str, Any]],
         ] = {}
         self._running: dict[Any, asyncio.Task[Any]] = {}
+        # The search tool's endpoint searches by (space, query): the queries
+        # are the models', made from worker threads.
+        self._searched: dict[tuple[str, str], dict[str, Any]] = {}
+        self._searched_lock = threading.Lock()
 
     async def endpoint(
         self,
@@ -202,6 +225,42 @@ class RunCache:
                 self._endpoint[key] = _Cached(outcome=outcome, prose=need_prose)
         return outcome
 
+    def searched(
+        self,
+        space: SpaceConfig,
+        query: str,
+        *,
+        pool: Pool,
+        settings: Settings,
+    ) -> dict[str, Any]:
+        """The endpoint's retrieval for a search tool query, asked once per
+        launch; blocking, for a worker thread inside a model call.
+
+        Keyed by the query alone, not the question: two models (or arms of
+        two questions) that search the same words get the same fragments. A
+        failed call is not kept. Concurrent askers of one query may both ask.
+        """
+        key = (space.key, query)
+        if self.enabled:
+            with self._searched_lock:
+                kept = self._searched.get(key)
+                if kept is not None:
+                    self.savings.endpoint_reused += 1
+                    return kept
+        with self._searched_lock:
+            self.savings.endpoint_asked += 1
+        outcome = pool.in_endpoint_slot(
+            ask_endpoint,
+            space,
+            query,
+            settings=settings,
+            max_tokens=RETRIEVAL_ONLY_TOKENS,
+        )
+        if self.enabled and not outcome.get("failed"):
+            with self._searched_lock:
+                self._searched.setdefault(key, outcome)
+        return outcome
+
     async def answer(
         self,
         provider: Provider,
@@ -213,12 +272,17 @@ class RunCache:
         web_search: bool = False,
         web_search_engine: str = "",
         web_search_query: str = "",
+        search_tool: SearchTool | None = None,
+        tool_key: tuple[Any, ...] = (),
     ) -> tuple[str, dict[str, Any]]:
         """A model answer to a prompt at zero temperature, asked once.
 
         Keyed by the whole prompt (in arm C it carries the material) and the
         search setup. The repeats of ``monte_carlo`` go past the cache: their
         temperature is not zero and their spread is what is measured.
+
+        With the search tool both arms send the same prompt: ``tool_key``
+        (arm, Space, question) is what tells their answers apart.
         """
         # Searching or not, and how, changes the answer: all of it is in the key.
         searching = (
@@ -232,7 +296,7 @@ class RunCache:
             if web_search
             else None
         )
-        key = (provider.url, provider.model, system, user, searching)
+        key = (provider.url, provider.model, system, user, searching, tool_key)
         cached = self._answers.get(key) if self.enabled else None
         if cached is not None:
             self.savings.model_reused += 1
@@ -252,6 +316,7 @@ class RunCache:
                 web_search=web_search,
                 web_search_engine=web_search_engine,
                 web_search_query=web_search_query,
+                search_tool=search_tool,
                 role=cost.SUBJECTS,
             )
             # What the call took, so a reused answer carries it rather than

@@ -137,7 +137,21 @@ class Instrument(Layer):
     monte_carlo_trials: int | None = Field(default=None, ge=1, le=20)
 
     context_source: ContextSource | None = Field(
-        default=None, description="What to mix into the question in arm C"
+        default=None,
+        description=(
+            "What to mix into the question in arm C; search_tool — the "
+            "question alone in both arms, the endpoint's fragments returned "
+            "by the model's web_search tool in arm C (needs the exa engine)"
+        ),
+    )
+    search_tool_max_results: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description=(
+            "Results per search with context_source search_tool, in both arms: "
+            "endpoint fragments first in arm C, Exa fills the rest"
+        ),
     )
     context_docs: int | None = Field(default=None, ge=1, le=20)
     fragment_max_chars: int | None = Field(

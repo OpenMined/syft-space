@@ -32,9 +32,11 @@ from syft_benchmark.llm.errors import (
 from syft_benchmark.llm.exa import (
     EXA_API,
     FUNCTION,
+    CorpusSearchError,
     ExaError,
     ExaFatalError,
     ExaSearch,
+    SearchTool,
     check_exa,
     mark_refused,
     refused_reason,
@@ -113,6 +115,7 @@ def chat(
     web_search: bool = False,
     web_search_engine: str = "",
     web_search_query: str = "",
+    search_tool: SearchTool | None = None,
     judging: bool = False,
     role: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -154,6 +157,12 @@ def chat(
             results into the prompt; "" — the last user message. A prompt that
             carries endpoint material passes the bare question, so the
             material never leaves for Exa
+        search_tool: The context source "search_tool": what each search of
+            engine "exa" returns (endpoint fragments first in arm C, then Exa,
+            ``search_tool.total`` in all). Needs ``web_search`` with engine
+            "exa"; an Exa failure fails the call instead of falling back to
+            OpenRouter's plugin, and a failed endpoint search raises
+            ``CorpusSearchError``
         judging: A judge call: ``judge_temperature`` and
             ``judge_reasoning_effort`` replace ``temperature``, sent only where
             the catalogue says the model takes them (see judge_tuning); a
@@ -242,6 +251,10 @@ def chat(
         return excluded if honoured else []
 
     asked_engine = web_search_engine or str(conf.web_search_engine)
+    if search_tool is not None and not (web_search and asked_engine == EXA_API):
+        raise LLMFatalError(
+            "the search_tool context source needs web search with engine exa"
+        )
     # Engine "exa": the tool loop runs here, so any provider can search.
     exa_search: ExaSearch | None = None
     # Why an "exa" call searched with OpenRouter's Exa plugin instead; "" —
@@ -255,7 +268,9 @@ def chat(
         same call with OpenRouter's Exa plugin, from the caller's messages.
         False where the provider has no plugin (not OpenRouter)."""
         nonlocal searched, steps, exa_search, exa_fallback, exa_spent
-        if not supports_web_search(base_url):
+        # The search tool has no plugin twin: the plugin cannot return the
+        # endpoint's fragments, and the arms must search alike.
+        if search_tool is not None or not supports_web_search(base_url):
             return False
         if exa_search is not None and exa_search.cost_usd is not None:
             exa_spent = (exa_spent or 0.0) + exa_search.cost_usd
@@ -293,6 +308,7 @@ def chat(
                     role=role,
                     skipped=steps_skipped(wire, EXA_API),
                     query=web_search_query,
+                    tool=search_tool,
                 )
                 exa_search.start()
             except (ExaError, ExaFatalError) as exc:
@@ -490,9 +506,10 @@ def chat(
             # can pull whole objects out of it.
             usage["latency_s"] = round(time.monotonic() - started, 3)
             return content, usage
-        except (ExaError, ExaFatalError):
-            # Exa itself failed, after its own retries, or refused its key:
-            # asking the model again would not cure it.
+        except (ExaError, ExaFatalError, CorpusSearchError):
+            # Exa itself failed, after its own retries, or refused its key, or
+            # the search tool's endpoint search failed: asking the model again
+            # would not cure it.
             raise
         except LLMFatalError as exc:
             # A judge's reasoning effort or temperature refused: step it down.

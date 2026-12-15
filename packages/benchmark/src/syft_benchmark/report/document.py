@@ -137,7 +137,7 @@ def _title_page(doc: Doc, results: list[Metrics], conf: Settings) -> None:
         [
             ("Methodology profile", conf.methodology_profile),
             ("Similarity threshold in retrieval", f"{conf.similarity_threshold}"),
-            ("Chunks requested from the endpoint", f"{conf.retrieval_top_k}"),
+            ("Chunks requested from the endpoint", f"{conf.chunks_asked()}"),
             ("Chunks in the arm C prompt", f"{conf.context_docs}"),
             ("What the context is mixed with in arm C", ", ".join(sources) or "—"),
             ("Test blocks", ", ".join(b.value for b in conf.blocks)),

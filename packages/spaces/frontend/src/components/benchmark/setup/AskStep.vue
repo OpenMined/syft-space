@@ -86,6 +86,7 @@
 
     <template #advanced>
       <SettingRow
+        v-if="form.contextSource !== SEARCH_TOOL"
         label="Excerpts the search returns"
         help="How many passages your archive search finds for each question."
         for-id="bm-topk"
@@ -98,6 +99,31 @@
         for-id="bm-ctx-docs"
       >
         <NumberInput id="bm-ctx-docs" v-model="form.contextDocs" :min="1" :max="20" />
+      </SettingRow>
+      <SettingRow
+        label="How the model gets your excerpts"
+        help="Sent with the question, or returned by the model’s own web searches."
+        tip="Returned by web search: in both modes the model gets only the question and searches the web. With your data, each search returns your archive’s excerpts for the model’s query first, then web pages, all looking alike. Needs the Exa API (direct) engine and web search on in both modes."
+        for-id="bm-context-source"
+      >
+        <ChoiceSelect
+          id="bm-context-source"
+          v-model="form.contextSource"
+          :choices="CONTEXT_SOURCES"
+        />
+      </SettingRow>
+      <SettingRow
+        v-if="form.contextSource === SEARCH_TOOL"
+        label="Results per search, excerpts included"
+        help="The same in both modes: with your data, excerpts come first and web pages fill the rest."
+        for-id="bm-search-tool-results"
+      >
+        <NumberInput
+          id="bm-search-tool-results"
+          v-model="form.searchToolMaxResults"
+          :min="1"
+          :max="20"
+        />
       </SettingRow>
       <SettingRow label="Longest excerpt" unit="characters" for-id="bm-fragment">
         <NumberInput
@@ -220,6 +246,8 @@ import SetupStep from './SetupStep.vue'
 import { asList } from './models'
 import type { BenchmarkCapabilities } from '@/api/types'
 import {
+  CONTEXT_SOURCES,
+  SEARCH_TOOL,
   WEB_ENGINES,
   WEB_SEARCHES_MAX,
   engineChoices,

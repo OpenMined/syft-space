@@ -528,7 +528,8 @@ On when `filter_model` is set. Each pair that passed the archive check is put
 to that model as a bare question (no passage), with web search where its
 provider supports it, otherwise from its own training. The search is
 `web_check_engine` (Exa by default, whatever the tested models use; with
-`exa` any provider searches, a local one included), up to
+`exa` any provider searches, a local one included, and is shown what
+`exa_content` says, as the tested models are), up to
 `web_check_max_calls` searches; the prompt asks to search in the question's
 language first (named when the passage's language is detected) and to retry
 with other words. The answer is graded the way the main run grades that kind

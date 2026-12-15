@@ -118,12 +118,17 @@ function queriesOf(value: unknown): BenchmarkSearchQuery[] | null {
       query: text(q, 'query'),
       results: (Array.isArray(q.results) ? q.results : [])
         .map(rec)
-        .filter((p): p is Rec => p !== null && Boolean(text(p, 'url')))
+        // An archive excerpt may have no URL; a web page always has one.
+        .filter(
+          (p): p is Rec =>
+            p !== null && (Boolean(text(p, 'url')) || text(p, 'origin') === 'corpus'),
+        )
         .map((p) => ({
           url: text(p, 'url'),
           title: text(p, 'title'),
           published_date: text(p, 'published_date') || null,
           text: text(p, 'text'),
+          origin: text(p, 'origin') || null,
         })),
     }))
 }

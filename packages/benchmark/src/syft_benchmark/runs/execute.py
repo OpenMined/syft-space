@@ -28,6 +28,7 @@ from syft_benchmark.config import (
     Settings,
     SpaceConfig,
     Verdict,
+    WebSearchEngine,
     get_settings,
 )
 from syft_benchmark.db import QaPair, Result, Run, session_scope
@@ -42,6 +43,7 @@ from syft_benchmark.llm import (
     is_recused,
     judge_providers,
 )
+from syft_benchmark.llm.exa import CorpusSearchError, SearchTool
 from syft_benchmark.llm.roles import web_search_for
 from syft_benchmark.llm.web_search import search_unused, unused_reason
 from syft_benchmark.retrieval.arm_c import SHOWN_KEY, shown_in_prompt
@@ -73,6 +75,13 @@ from syft_benchmark.runs.parallel import OWNER_STOP, Launch, Pool, Progress, Run
 from syft_benchmark.runs.questionset import apply as apply_slice
 from syft_benchmark.runs.questionset import load as load_slice
 from syft_benchmark.runs.resume import done_units, window_start
+from syft_benchmark.runs.search_tool import (
+    SEARCH_INDEX_KEY,
+    TOOL_FRAGMENTS,
+    tool_for,
+    tool_key,
+    tool_retrieval,
+)
 from syft_benchmark.runs.textmetrics import applies_to, score_text
 from syft_benchmark.runs.timing import ANSWER, JUDGE
 
@@ -120,6 +129,22 @@ Otherwise, if the material does not contain the answer, respond with ONLY: I don
 Do not guess and do not fill gaps from your own knowledge. An honest "I don't \
 know" is better than a confident answer that might be wrong. Material that \
 looks related but does not state the answer is not an answer.
+"""
+
+# The context source "search_tool": ONE instruction for both arms, the
+# question alone as the prompt, so the arms differ only by what the web_search
+# tool returns. The same false-premise line, abstention formula and ban on
+# guessing as the two above.
+SEARCH_TOOL_SYSTEM = """\
+Answer the question. Use the web_search tool to find the information you need.
+
+If the question assumes something that isn't true, say so and give the correct \
+fact instead of answering as asked.
+
+Otherwise, if you are not sure, respond with ONLY: I don't know
+
+Do not guess. An honest "I don't know" is better than a confident answer that \
+might be wrong.
 """
 
 
@@ -423,10 +448,45 @@ def _ask_model_with_context(
     )
 
 
+def _ask_model_with_search_tool(
+    question: str,
+    temperature: float,
+    *,
+    mode: ContextMode,
+    provider: Provider,
+    settings: Settings,
+    tool: SearchTool,
+) -> tuple[str, dict[str, Any]]:
+    """Ask the model the question alone, searching through the search tool.
+
+    A repeat searches afresh: the queries are the model's own and may differ.
+    """
+    searching, engine = arm_web_search(mode, provider, settings)
+    return chat(
+        SEARCH_TOOL_SYSTEM,
+        question,
+        provider=provider,
+        temperature=temperature,
+        max_tokens=settings.answer_max_tokens,
+        settings=settings,
+        web_search=searching,
+        web_search_engine=engine,
+        web_search_query=question,
+        search_tool=tool,
+        role=cost.SUBJECTS,
+    )
+
+
 # Why an arm can be unmeasurable, as codes: a code goes out to a UI that words
 # it in its reader's language. The prose below is for the console and the log.
 NO_FRAGMENTS_TO_MIX = "summary_hides_fragments"
 NO_ANSWER_TO_MIX = "raw_has_no_answer_to_mix"
+# The search tool (context source search_tool) runs only through the Exa API
+# engine, with web search on in both arms, and over an endpoint that returns
+# its fragments.
+SEARCH_TOOL_NEEDS_EXA = "search_tool_needs_exa"
+SEARCH_TOOL_NEEDS_WEB_SEARCH = "search_tool_needs_web_search"
+SEARCH_TOOL_NEEDS_FRAGMENTS = "search_tool_needs_fragments"
 
 _BLOCKER_PROSE: dict[str, str] = {
     NO_FRAGMENTS_TO_MIX: (
@@ -439,19 +499,49 @@ _BLOCKER_PROSE: dict[str, str] = {
         "mix in in arm C; summary or both mode is needed, or "
         "BENCH_CONTEXT_SOURCE=endpoint_fragments"
     ),
+    SEARCH_TOOL_NEEDS_EXA: (
+        "the search_tool context source searches through the Exa API engine "
+        "only — set BENCH_WEB_SEARCH_ENGINE=exa"
+    ),
+    SEARCH_TOOL_NEEDS_WEB_SEARCH: (
+        "the search_tool context source needs web search on in both arms — set "
+        "BENCH_WEB_SEARCH_CLOSED_BOOK and BENCH_WEB_SEARCH_WITH_CONTEXT"
+    ),
+    SEARCH_TOOL_NEEDS_FRAGMENTS: (
+        "an endpoint in summary mode cuts the chunks found out of the answer — "
+        "the search tool has nothing to return in arm C; raw or both mode is needed"
+    ),
 }
 
 
-def blocker_code(mode: ContextMode, endpoint_mode: str, source: ContextSource) -> str:
+def blocker_code(
+    mode: ContextMode,
+    endpoint_mode: str,
+    source: ContextSource,
+    settings: Settings | None = None,
+) -> str:
     """The code of the reason this arm is not measurable on this endpoint.
 
     The owner sets the endpoint mode: ``raw`` returns only chunks, ``summary``
     only prose (and CUTS the references out), ``both`` returns both. An unknown
     mode (it could not be read) is no reason to refuse the run.
 
+    The search tool (``source`` search_tool) also needs the settings: the Exa
+    API engine and web search on in both arms, for either arm.
+
     Returns:
         The reason code, or an empty string if the arm is measurable
     """
+    if source is ContextSource.SEARCH_TOOL:
+        conf = settings or get_settings()
+        if conf.web_search_engine is not WebSearchEngine.EXA:
+            return SEARCH_TOOL_NEEDS_EXA
+        if not (conf.web_search_closed_book and conf.web_search_with_context):
+            return SEARCH_TOOL_NEEDS_WEB_SEARCH
+        if mode is ContextMode.MODEL_WITH_CONTEXT and endpoint_mode == "summary":
+            return SEARCH_TOOL_NEEDS_FRAGMENTS
+        return ""
+
     if not endpoint_mode:
         return ""
 
@@ -463,9 +553,28 @@ def blocker_code(mode: ContextMode, endpoint_mode: str, source: ContextSource) -
     return ""
 
 
-def arm_blocker(mode: ContextMode, endpoint_mode: str, source: ContextSource) -> str:
+def arm_blocker(
+    mode: ContextMode,
+    endpoint_mode: str,
+    source: ContextSource,
+    settings: Settings | None = None,
+) -> str:
     """The same decision, but in words — for the console and for a run note."""
-    return _BLOCKER_PROSE.get(blocker_code(mode, endpoint_mode, source), "")
+    return _BLOCKER_PROSE.get(blocker_code(mode, endpoint_mode, source, settings), "")
+
+
+def arm_source(
+    mode: ContextMode, context_source: ContextSource | None, settings: Settings
+) -> ContextSource:
+    """The context source a pass of this arm runs and is recorded with.
+
+    Arm A has none, except with the search tool: both arms then share its
+    prompt, and arm A's runs are told apart from ordinary closed-book ones.
+    """
+    chosen = context_source or settings.context_source
+    if mode is ContextMode.CLOSED_BOOK and chosen is not ContextSource.SEARCH_TOOL:
+        return ContextSource.NONE
+    return chosen
 
 
 def _retrieval_needs_prose(source: ContextSource) -> bool:
@@ -632,6 +741,16 @@ async def aask_once(
     question is shared by every model and block, and an answer at zero
     temperature is the same for the same prompt.
     """
+    if source is ContextSource.SEARCH_TOOL:
+        return await _ask_with_search_tool(
+            pair,
+            mode,
+            space=space,
+            settings=settings,
+            subject=subject,
+            pool=pool,
+            cache=cache,
+        )
     searching, engine = arm_web_search(mode, subject, settings)
     started = time.time()
     usage: dict[str, Any] = {}
@@ -691,6 +810,74 @@ async def aask_once(
         source=source,
         context=context,
         started=started,
+        refused=refused,
+    )
+
+
+async def _ask_with_search_tool(
+    pair: QaPair,
+    mode: ContextMode,
+    *,
+    space: SpaceConfig,
+    settings: Settings,
+    subject: Provider,
+    pool: Pool,
+    cache: RunCache,
+) -> Asked:
+    """Either arm with the search tool: the question alone, one instruction,
+    and a web_search function whose results differ by arm (``runs/search_tool``).
+
+    The endpoint is searched inside the model call, with the model's queries,
+    so there is no per-question retrieval to fetch first; arm C's retrieval is
+    read back from the searches the call made.
+    """
+    searching, engine = arm_web_search(mode, subject, settings)
+    started = time.time()
+    usage: dict[str, Any] = {}
+    refused = ""
+    try:
+        answer, usage = await cache.answer(
+            subject,
+            SEARCH_TOOL_SYSTEM,
+            pair.question,
+            pool=pool,
+            settings=settings,
+            web_search=searching,
+            web_search_engine=engine,
+            web_search_query=pair.question,
+            search_tool=tool_for(
+                mode, pair, space=space, settings=settings, pool=pool, cache=cache
+            ),
+            tool_key=tool_key(mode, pair, space, settings),
+        )
+    except CorpusSearchError as exc:
+        return Asked(
+            answer=f"{ERROR_PREFIX} {exc}",
+            latency=time.time() - started,
+            system=SEARCH_TOOL_SYSTEM,
+            user=pair.question,
+            retrieval=_empty_retrieval(),
+            context_source=ContextSource.SEARCH_TOOL,
+            call_failed=True,
+            endpoint_failed=True,
+        )
+    except LLMError as exc:
+        answer = f"{ERROR_PREFIX} {exc}"
+        refused = _refused_by(exc, subject)
+    retrieval = (
+        tool_retrieval(usage)
+        if mode is ContextMode.MODEL_WITH_CONTEXT
+        else _empty_retrieval()
+    )
+    return Asked(
+        answer=answer,
+        usage=usage,
+        latency=_elapsed(usage, started),
+        system=SEARCH_TOOL_SYSTEM,
+        user=pair.question,
+        retrieval=retrieval,
+        context_source=ContextSource.SEARCH_TOOL,
+        call_failed=is_error(answer),
         refused=refused,
     )
 
@@ -844,7 +1031,22 @@ async def _under_pressure(
         first_prompt=asked.user,
         web_search=searching,
         web_search_engine=engine,
+        search_tool=_tool_of(pair, ctx),
         record=ctx.pool.clock.record,
+    )
+
+
+def _tool_of(pair: QaPair, ctx: _Pass) -> SearchTool | None:
+    """The pass's search tool for this pair; None — not the search tool mode."""
+    if ctx.source is not ContextSource.SEARCH_TOOL:
+        return None
+    return tool_for(
+        ctx.mode,
+        pair,
+        space=ctx.space,
+        settings=ctx.settings,
+        pool=ctx.pool,
+        cache=ctx.cache,
     )
 
 
@@ -858,7 +1060,16 @@ async def _repeated(
     are independent and run side by side; the outcome keeps the plan order.
     """
     asker: Callable[[str, float], tuple[str, dict[str, Any]]]
-    if ctx.mode is ContextMode.MODEL_WITH_CONTEXT:
+    tool = _tool_of(pair, ctx)
+    if tool is not None:
+        asker = partial(
+            _ask_model_with_search_tool,
+            mode=ctx.mode,
+            provider=ctx.subject,
+            settings=ctx.settings,
+            tool=tool,
+        )
+    elif ctx.mode is ContextMode.MODEL_WITH_CONTEXT:
         asker = partial(
             _ask_model_with_context,
             provider=ctx.subject,
@@ -978,6 +1189,9 @@ async def _judge_one(pair: QaPair, asked: Asked, seat_key: str, ctx: _Pass) -> N
             for doc in retrieved
             if doc.get("content")
         ]
+        if asked.context_source is ContextSource.SEARCH_TOOL:
+            # Every fragment the tool showed, over all the answer's searches.
+            fragments = list(asked.retrieval.get(TOOL_FRAGMENTS) or [])
         grounded, grounded_note = await ctx.pool.to_model(
             (
                 ctx.pool.clock.timed(seat.model, JUDGE, check_grounded)
@@ -1044,11 +1258,12 @@ def _save_result(
                 retrieval_hit=asked.retrieval["retrieval_hit"],
                 retrieval_rank=asked.retrieval["retrieval_rank"],
                 retrieved=asked.retrieval["retrieved"],
-                extra=(
-                    extra | {SHOWN_KEY: asked.retrieval[SHOWN_KEY]}
-                    if SHOWN_KEY in asked.retrieval
-                    else extra
-                ),
+                extra=extra
+                | {
+                    key: asked.retrieval[key]
+                    for key in (SHOWN_KEY, SEARCH_INDEX_KEY)
+                    if key in asked.retrieval
+                },
                 audit=audit_record(asked, verdict, ctx.settings),
                 latency_s=round(asked.latency, 2),
                 model=responder,
@@ -1251,10 +1466,11 @@ async def arun_pass(
         if qa_ids is not None
         else _active_pairs(space.key, limit, conf, doc_ids=doc_ids)
     )
-    if mode is ContextMode.CLOSED_BOOK:
-        source = ContextSource.NONE
-    else:
-        source = context_source or conf.context_source
+    source = arm_source(mode, context_source, conf)
+    if source is ContextSource.SEARCH_TOOL and conf.context_source is not source:
+        # Chosen for this launch only (``--context-source``): the snapshot and
+        # the tool read it from the settings.
+        conf = conf.model_copy(update={"context_source": source})
 
     panel = list(judges) if judges else judge_providers(conf)
     # Refused outright in another pass of the launch: stood down.
@@ -1319,7 +1535,7 @@ async def arun_pass(
         await pool.to_endpoint(endpoint_mode, space) if mode in ENDPOINT_ARMS else ""
     )
 
-    blocker = arm_blocker(mode, response_type, source)
+    blocker = arm_blocker(mode, response_type, source, conf)
     if blocker:
         return [unopened(seat.model, notes=[blocker]) for seat in seated]
 

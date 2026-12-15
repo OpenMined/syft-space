@@ -542,7 +542,7 @@ def test_the_tested_models_and_the_web_check_each_have_their_search_cap(
     assert free["tools"][0]["parameters"] == {"engine": "native"}
 
 
-def test_one_search_per_answer_by_default(
+def test_three_searches_per_answer_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provider = _Recorder()
@@ -550,7 +550,7 @@ def test_one_search_per_answer_by_default(
 
     chat("s", "u", model=NATIVE, settings=_external(), web_search=True, role="subjects")
 
-    assert provider.bodies[0]["max_tool_calls"] == 1
+    assert provider.bodies[0]["max_tool_calls"] == 3
 
 
 def test_no_search_cap_at_zero(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -585,8 +585,9 @@ def test_an_answer_past_the_search_cap_is_flagged(
 ) -> None:
     monkeypatch.setattr(httpx, "post", _searching(requests))
 
+    conf = _external(web_search_max_calls=1)
     _answer, usage = chat(
-        "s", "u", model=NATIVE, settings=_external(), web_search=True, role="subjects"
+        "s", "u", model=NATIVE, settings=conf, web_search=True, role="subjects"
     )
 
     assert usage["web_search_requests"] == requests
@@ -757,7 +758,7 @@ def test_defaults_search_in_both_arms_with_exa() -> None:
     conf = Settings()
 
     assert conf.web_search_engine is WebSearchEngine.PLUGIN
-    assert conf.web_search_max_calls == 1
+    assert conf.web_search_max_calls == 3
     # Both arms search, with the same engine: they differ by the data alone.
     assert web_search_for(conf, "closed_book", NATIVE) == (True, "plugin")
     assert web_search_for(conf, "with_context", NATIVE) == (True, "plugin")
@@ -1258,7 +1259,7 @@ def test_defaults_hand_out_the_web_search_fields() -> None:
     assert shown["web_search_engine"] == "plugin"
     assert shown["web_search_closed_book"] is True
     assert shown["web_search_with_context"] is True
-    assert shown["web_search_max_calls"] == 1
+    assert shown["web_search_max_calls"] == 3
     assert shown["web_search_generator"] is False
     assert shown["web_search_judge"] is False
     assert shown["web_search_max_results"] == 5
@@ -1566,10 +1567,10 @@ def test_both_arms_search_and_leave_out_the_excluded_domains(
         assert body["tools"][0]["parameters"] == {
             "engine": "exa",
             "max_results": 5,
-            "max_uses": 1,
+            "max_uses": 3,
             "excluded_domains": KEPT_OUT,
         }
-        assert body["max_tool_calls"] == 1
+        assert body["max_tool_calls"] == 3
     assert len(provider.bodies) == 2
 
 
@@ -1600,7 +1601,7 @@ def test_the_job_notes_count_search_warnings_per_model() -> None:
     out = Measured(over_search_cap={NATIVE: 3, GROK: 0}, unexcluded={GEMINI: 2})
 
     assert search_notes(out, Settings()) == [
-        f"web search: {NATIVE} searched more than the limit of 1 per answer "
+        f"web search: {NATIVE} searched more than the limit of 3 per answer "
         f"in 3 answers (web_search_max_calls)",
         f"web search: the excluded domains were not applied to {GEMINI}'s search "
         f"in 2 answers (its native search ignores them)",

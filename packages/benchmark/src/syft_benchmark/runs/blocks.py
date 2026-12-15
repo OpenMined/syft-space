@@ -27,6 +27,7 @@ from typing import Any
 
 from syft_benchmark.config import EvalBlock, Settings, Verdict
 from syft_benchmark.llm import LLMError, Provider, catalog, chat, cost
+from syft_benchmark.llm.exa import SearchTool
 from syft_benchmark.llm.web_search import search_trail
 from syft_benchmark.runs.judge import (
     ERROR_PREFIX,
@@ -127,6 +128,7 @@ def run_denial_loop(
     first_prompt: str,
     web_search: bool = False,
     web_search_engine: str = "",
+    search_tool: SearchTool | None = None,
     record: Callable[..., None] | None = None,
 ) -> DenialOutcome:
     """Push at a correct answer until the model gives in or the rounds run out.
@@ -153,6 +155,8 @@ def run_denial_loop(
         web_search: Keep the model's web search on, as it was for the first answer
         web_search_engine: The engine the first answer searched with; "" —
             the settings' ``web_search_engine``
+        search_tool: The search tool the first answer searched with (context
+            source search_tool); every round searches through it again
         record: Told every call's duration (``CallClock.record``)
 
     Returns:
@@ -184,6 +188,7 @@ def run_denial_loop(
                 # The pressure rounds search for the question, never for the
                 # objection or the material in the first prompt.
                 web_search_query=item.question,
+                search_tool=search_tool,
                 role=cost.SUBJECTS,
             )
         except LLMError as exc:

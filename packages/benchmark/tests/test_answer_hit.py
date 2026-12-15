@@ -126,7 +126,9 @@ def test_an_unreachable_index_records_no_model(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(check, "ChromaClient", Broken)
     space = SimpleNamespace(key="k", collection="")
-    conf = SimpleNamespace(retrieval_top_k=8, context_docs=5, fragment_max_chars=2000)
+    conf = SimpleNamespace(
+        chunks_asked=lambda: 8, context_docs=5, fragment_max_chars=2000
+    )
     model = check.embedding_model(space, conf)  # type: ignore[arg-type]
     assert archive_search.snapshot(conf, model) == {  # type: ignore[arg-type]
         archive_search.ARCHIVE_SEARCH: {

@@ -806,6 +806,8 @@ export interface BenchmarkSearchPage {
   published_date?: string | null
   /** The page text the model was shown; may be cut in lists. */
   text?: string | null
+  /** With excerpts returned by web search: "corpus" (your archive, may have no URL) or "web". */
+  origin?: string | null
 }
 
 /** One query the Exa API engine ran for an answer, with the pages it found. */

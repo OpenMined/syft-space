@@ -13,7 +13,12 @@ from typing import Any
 import httpx
 import pytest
 
-from syft_benchmark.config import ExternalCallBlocked, Settings, WebSearchEngine
+from syft_benchmark.config import (
+    ExaContent,
+    ExternalCallBlocked,
+    Settings,
+    WebSearchEngine,
+)
 from syft_benchmark.llm import Provider, catalog, chat, cost, exa
 from syft_benchmark.llm.catalog import Catalog, ModelEntry
 from syft_benchmark.llm.errors import LLMError, LLMFatalError
@@ -56,17 +61,22 @@ def _settings(**overrides: Any) -> Settings:
         "exa_api_key": "exa-test",
         "web_search_max_results": 2,
         "exa_max_characters": 300,
+        "exa_highlights_max_characters": 400,
     }
     body.update(overrides)
     return Settings(**body)
 
 
-def _page(n: int, text: str = "page text") -> dict[str, Any]:
+def _page(
+    n: int, text: str = "page text", highlights: list[str] | None = None
+) -> dict[str, Any]:
+    """One Exa result; its highlights default to its text."""
     return {
         "url": f"https://site{n}.test/a",
         "title": f"Title {n}",
         "publishedDate": "2026-12-01T00:00:00.000Z",
         "text": text,
+        "highlights": [text] if highlights is None else highlights,
     }
 
 
@@ -218,15 +228,86 @@ def test_the_exa_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     _answer_text, usage = _chat(fake, monkeypatch, settings=conf)
 
     (body,) = fake.exa_bodies
+    # Highlights by default, selected for the model's own query.
     assert body == {
         "query": "q",
         "type": "auto",
         "numResults": 2,
-        "contents": {"text": {"maxCharacters": 300}},
+        "contents": {"highlights": {"query": "q", "maxCharacters": 400}},
         "excludeDomains": ["ladiaria.com.uy"],
     }
     assert fake.exa_headers[0]["x-api-key"] == "exa-test"
     assert usage["web_search_exclusion"] is True
+
+
+def test_the_page_head_is_still_selectable(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _Fake([_calls("q"), _answer()], [_exa_reply(_page(1, text="x" * 500))])
+    conf = _settings(exa_content="text")
+    _a, usage = _chat(fake, monkeypatch, settings=conf)
+
+    assert fake.exa_bodies[0]["contents"] == {"text": {"maxCharacters": 300}}
+    # The highlights in the reply are not used: the page head is what was asked.
+    assert usage["web_search_queries"][0]["results"][0]["text"] == "x" * 300
+
+
+def test_search_defaults() -> None:
+    conf = Settings()
+    assert conf.exa_content is ExaContent.HIGHLIGHTS
+    assert conf.exa_highlights_max_characters == 4000
+    assert conf.exa_max_characters == 2000
+    assert conf.web_search_max_calls == 3
+    with pytest.raises(ValueError):
+        Settings(exa_highlights_max_characters=100)
+    with pytest.raises(ValueError):
+        Settings(exa_content="summary")
+
+
+def test_highlights_are_joined_and_kept_as_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = _page(1, text="head", highlights=["First passage.", "", "Second\x00 one."])
+    fake = _Fake([_calls("q"), _answer()], [_exa_reply(page)])
+    _a, usage = _chat(fake, monkeypatch, settings=_settings(web_search_max_calls=1))
+
+    stored = usage["web_search_queries"][0]["results"][0]["text"]
+    assert stored == "First passage. [...] Second one."
+    # What is kept is exactly what the model read.
+    tool = next(m for m in fake.llm_bodies[1]["messages"] if m["role"] == "tool")
+    assert tool["content"].splitlines()[-1] == stored
+
+
+def test_highlights_are_cut_to_their_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = _page(1, highlights=["a" * 300, "b" * 300])
+    fake = _Fake([_calls("q"), _answer()], [_exa_reply(page)])
+    _a, usage = _chat(fake, monkeypatch)
+
+    text = usage["web_search_queries"][0]["results"][0]["text"]
+    assert len(text) == 400
+    assert text.startswith("a" * 300 + exa.HIGHLIGHTS_JOIN)
+
+
+def test_a_page_without_highlights_is_shown_by_title_and_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bare = _page(1, text="unrequested text", highlights=[])
+    del bare["text"]
+    missing = _page(2)
+    del missing["highlights"]
+    fake = _Fake([_calls("q"), _answer()], [_exa_reply(bare, missing)])
+    _a, usage = _chat(fake, monkeypatch, settings=_settings(web_search_max_calls=1))
+
+    results = usage["web_search_queries"][0]["results"]
+    assert [r["text"] for r in results] == ["", ""]
+    assert [r["url"] for r in results] == [
+        "https://site1.test/a",
+        "https://site2.test/a",
+    ]
+    tool = next(m for m in fake.llm_bodies[1]["messages"] if m["role"] == "tool")
+    assert tool["content"] == (
+        "[1] Title 1\nURL: https://site1.test/a\nPublished: 2026-12-01T00:00:00.000Z"
+        "\n\n"
+        "[2] Title 2\nURL: https://site2.test/a\nPublished: 2026-12-01T00:00:00.000Z"
+    )
 
 
 def test_exclusions_are_not_sent_for_a_role_without_them(
@@ -620,4 +701,12 @@ def test_the_key_is_a_secret_read_from_either_name(
     monkeypatch.setenv("BENCH_EXA_API_KEY", "prefixed")
     assert Settings().exa_api_key == "prefixed"
     assert "exa_api_key" not in Settings().measurement_params()
-    assert "exa_max_characters" in _settings().measurement_params()
+    params = _settings().measurement_params()
+    assert params["exa_content"] == "highlights"
+    assert params["exa_highlights_max_characters"] == 400
+    assert "exa_max_characters" not in params
+    # The page head keeps the key it always had.
+    params = _settings(exa_content="text").measurement_params()
+    assert params["exa_max_characters"] == 300
+    assert "exa_content" not in params
+    assert "exa_highlights_max_characters" not in params
