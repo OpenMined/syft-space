@@ -122,6 +122,35 @@ def exa_refusal(settings: Settings) -> str | None:
     return f"{' and '.join(asked)} is exa, but {EXA_KEY_MISSING}"
 
 
+def tested_models(settings: Settings) -> set[str]:
+    """The models under test: ``subject_models``, else the generator model."""
+    return set(settings.subject_models or [settings.generator_model])
+
+
+def panel_models(settings: Settings) -> list[str]:
+    """The web check models, in the order they are asked: ``filter_model``,
+    then ``web_check_panel`` without repeats and without a tested model.
+    Empty — no web check."""
+    if not settings.filter_model:
+        return []
+    tested = tested_models(settings)
+    extra = [m for m in settings.web_check_panel if m and m not in tested]
+    return list(dict.fromkeys([settings.filter_model, *extra]))
+
+
+def panel_refusal(settings: Settings) -> str | None:
+    """Why these settings may not be saved or launched, or None: a tested
+    model is in ``web_check_panel``, and the check would drop exactly the
+    questions that model can answer."""
+    clash = sorted(set(settings.web_check_panel) & tested_models(settings))
+    if not clash:
+        return None
+    return (
+        f"web_check_panel names tested models ({', '.join(clash)}): "
+        "a web check by a tested model drops exactly what it knows"
+    )
+
+
 # The roles that may search the web, and the toggle each one reads. The web
 # check model always searches.
 WEB_SEARCH_TOGGLES: dict[str, str | None] = {

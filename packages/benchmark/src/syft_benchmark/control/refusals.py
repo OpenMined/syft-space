@@ -12,7 +12,7 @@ from syft_benchmark.config import Settings
 from syft_benchmark.control.compose import merge, settings_for
 from syft_benchmark.control.schemas import RunRequest
 from syft_benchmark.db.models import Job, Target
-from syft_benchmark.llm.roles import clash_refusal, exa_refusal
+from syft_benchmark.llm.roles import clash_refusal, exa_refusal, panel_refusal
 from syft_benchmark.runs.gate import FILTER_REQUIRED, filter_missing
 
 
@@ -63,6 +63,13 @@ def refuse_exa_without_key(effective: Settings) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
 
 
+def refuse_tested_in_panel(effective: Settings) -> None:
+    """422 when a tested model is in the web check panel."""
+    reason = panel_refusal(effective)
+    if reason is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
+
+
 def refuse_unfiltered(effective: Settings, evaluates: bool) -> None:
     """422 when questions would be asked and no web check model is set."""
     if evaluates and filter_missing(effective):
@@ -76,4 +83,5 @@ def refuse_run_clash(row: Target, request: RunRequest, conf: Settings) -> None:
     effective = merge(node_conf, *extra) if extra else node_conf
     refuse_clash(effective)
     refuse_exa_without_key(effective)
+    refuse_tested_in_panel(effective)
     refuse_unfiltered(effective, request.evaluate is not False)

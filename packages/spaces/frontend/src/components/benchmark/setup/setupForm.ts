@@ -30,6 +30,23 @@ export const DATASET_MODES: Choice[] = [
   { value: 'rebuild', label: 'Rebuild: ask the same articles again' },
 ]
 
+/** Material types an article is sorted into before questions are written. */
+export const MATERIAL_TYPES: Choice[] = [
+  { value: 'news', label: 'News report' },
+  { value: 'press_release', label: 'Story based on a press release' },
+  { value: 'column', label: 'Column or opinion' },
+  { value: 'review', label: 'Review' },
+  { value: 'listing', label: 'Listing or announcement' },
+  { value: 'guide', label: 'Travel guide or reference piece' },
+  { value: 'transcript', label: 'Podcast or transcript' },
+  { value: 'advertorial', label: 'Advertorial or sponsored' },
+  { value: 'fiction', label: 'Fiction' },
+  { value: 'newsroom', label: 'Piece about the newsroom' },
+  { value: 'digest', label: 'Digest or newsletter' },
+  { value: 'wire', label: 'Wire reprint or agency round-up' },
+  { value: 'satire', label: 'Satire' },
+]
+
 export const JUDGE_POLICIES: Choice[] = [
   { value: 'strict', label: 'Don’t run until it’s fixed' },
   { value: 'warn', label: 'Run anyway and flag the results' },
@@ -130,6 +147,12 @@ export const MANUAL_PRIORITIES: Choice[] = [
   { value: 'manual', label: 'Your choice wins' },
 ]
 
+/** What becomes of a question a web check model contradicts with sources. */
+export const WEB_DISAGREEMENTS: Choice[] = [
+  { value: 'flag', label: 'Keep it, mark it for review' },
+  { value: 'reject', label: 'Remove it' },
+]
+
 /** How much judges may think before grading. */
 export const JUDGE_REASONING: Choice[] = [
   { value: 'none', label: 'None' },
@@ -218,6 +241,8 @@ export interface SetupForm {
   generateInCycle: boolean
   /** URL sections whose articles get no questions: "/opinion/, /mundo/". */
   excludedSections: string
+  /** Material types whose articles get no questions. */
+  excludedMaterialTypes: string[]
   // step 2
   writer: string
   writeAtMost: number
@@ -225,6 +250,10 @@ export interface SetupForm {
   disabledKinds: string[]
   pairsPerChunk: number
   minChunkChars: number
+  /** Questions asked of one article per run; 0 means no cap. */
+  perArticle: number
+  perThousandChars: number
+  minPerArticle: number
   answerCoverage: number
   webWriter: boolean
   entityCheck: boolean
@@ -237,6 +266,10 @@ export interface SetupForm {
   keepAtMost: number
   /** 'filter' | 'manual'. */
   manualPriority: string
+  /** More web check models, asked after `webCheckModel`. */
+  webCheckPanel: string[]
+  /** 'flag' | 'reject'. */
+  webDisagreement: string
   // step 4
   models: string[]
   challenge: boolean
@@ -294,6 +327,9 @@ const FALLBACK = {
   chunks_per_run: 0,
   pairs_per_chunk: 2,
   min_chunk_chars: 400,
+  max_questions_per_article: 40,
+  questions_per_1000_chars: 4,
+  min_questions_per_article: 8,
   answer_coverage_threshold: 0.6,
   dataset_max_pairs: 100,
   retrieval_top_k: 5,
@@ -428,6 +464,7 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     datasetMode: str(probe, 'dataset_mode', FALLBACK.dataset_mode),
     generateInCycle: bool(probe, 'generate_in_cycle'),
     excludedSections: strings(probe, 'excluded_url_sections').join(', '),
+    excludedMaterialTypes: strings(probe, 'excluded_material_types'),
 
     writer: str(instrument, 'generator_model'),
     writeAtMost:
@@ -435,6 +472,9 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     disabledKinds: disabled,
     pairsPerChunk,
     minChunkChars: num(probe, 'min_chunk_chars'),
+    perArticle: num(probe, 'max_questions_per_article'),
+    perThousandChars: num(probe, 'questions_per_1000_chars'),
+    minPerArticle: num(probe, 'min_questions_per_article'),
     answerCoverage: toPercent(num(instrument, 'answer_coverage_threshold')),
     webWriter: bool(instrument, 'web_search_generator'),
     entityCheck: bool(instrument, 'entity_check'),
@@ -445,6 +485,8 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     webCheckJudge: str(instrument, 'filter_judge_model'),
     keepAtMost: num(probe, 'dataset_max_pairs'),
     manualPriority: priority === 'manual' ? 'manual' : 'filter',
+    webCheckPanel: strings(instrument, 'web_check_panel'),
+    webDisagreement: str(instrument, 'web_check_disagreement') === 'reject' ? 'reject' : 'flag',
 
     models: strings(instrument, 'subject_models'),
     challenge: blocks.includes('denial_loop'),
@@ -566,8 +608,14 @@ export function exclusionGapsOf(
 }
 
 /** Why the page can be saved but not run; empty when it can run. */
-export function runProblemsOf(form: Pick<SetupForm, 'webCheckModel'>): string[] {
-  return form.webCheckModel.trim() ? [] : ['Choose a web check model.']
+export function runProblemsOf(
+  form: Pick<SetupForm, 'webCheckModel' | 'webCheckPanel' | 'models'>,
+): string[] {
+  if (!form.webCheckModel.trim()) return ['Choose a web check model.']
+  const tested = (form.webCheckPanel ?? []).filter((m) => (form.models ?? []).includes(m))
+  return tested.length
+    ? [`Take the tested models off the web check panel: ${tested.join(', ')}.`]
+    : []
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -614,6 +662,10 @@ export function buildRequest(
   p('dataset_mode', form.datasetMode)
   p('generate_in_cycle', form.generateInCycle)
   p('excluded_url_sections', parseDomainList(form.excludedSections))
+  p(
+    'excluded_material_types',
+    MATERIAL_TYPES.map((t) => t.value).filter((t) => form.excludedMaterialTypes.includes(t)),
+  )
   p('chunks_per_run', chunksForBudget(finite(form.writeAtMost, 1), pairsPerChunk, enabledKinds))
   p(
     'disabled_generators',
@@ -621,6 +673,18 @@ export function buildRequest(
   )
   p('pairs_per_chunk', pairsPerChunk)
   p('min_chunk_chars', finite(form.minChunkChars, num(effProbe, 'min_chunk_chars')))
+  p(
+    'max_questions_per_article',
+    finite(form.perArticle, num(effProbe, 'max_questions_per_article')),
+  )
+  p(
+    'questions_per_1000_chars',
+    finite(form.perThousandChars, num(effProbe, 'questions_per_1000_chars')),
+  )
+  p(
+    'min_questions_per_article',
+    finite(form.minPerArticle, num(effProbe, 'min_questions_per_article')),
+  )
   p('dataset_max_pairs', finite(form.keepAtMost, num(effProbe, 'dataset_max_pairs')))
   p('retrieval_top_k', finite(form.retrievalTopK, num(effProbe, 'retrieval_top_k')))
   p('similarity_threshold', finite(form.similarityThreshold, num(effProbe, 'similarity_threshold')))
@@ -721,6 +785,11 @@ export function buildRequest(
   i('web_search_excluded_domains', parseDomainList(form.webExcludedDomains))
   i('web_check_mirror_domains', parseDomainList(form.webMirrorDomains))
   i('manual_status_priority', form.manualPriority === 'manual' ? 'manual' : 'filter')
+  i(
+    'web_check_panel',
+    [...new Set(form.webCheckPanel)].filter((m) => m && m !== form.webCheckModel),
+  )
+  i('web_check_disagreement', form.webDisagreement === 'reject' ? 'reject' : 'flag')
   i(
     'concurrency',
     Math.min(

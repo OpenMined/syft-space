@@ -166,6 +166,8 @@ class ResultView:
     web_search_unused: bool = False
     # A control question's outcome (``ControlOutcome``); None elsewhere.
     behavior: str | None = None
+    # A false-premise answer states the right fact; None elsewhere.
+    names_fact: bool | None = None
     # BLEU / ROUGE / BERTScore against the gold answer; None — not computed.
     text_metrics: dict[str, float] | None = None
 
@@ -229,6 +231,13 @@ def behavior_of(extra: Any) -> str | None:
     """A control answer's ``extra.behavior``; None — not one, or graded before it."""
     value = extra.get("behavior") if isinstance(extra, dict) else None
     return str(value) if value else None
+
+
+def names_fact_of(extra: Any) -> bool | None:
+    """A false-premise answer's ``extra.names_fact``: it states the right fact;
+    None — not one, or graded before it."""
+    value = extra.get("names_fact") if isinstance(extra, dict) else None
+    return value if isinstance(value, bool) else None
 
 
 def _text_metrics_of(extra: Any) -> dict[str, float] | None:
@@ -353,6 +362,7 @@ def _view(
         citations=citations_of(result.audit),
         web_search_unused=_unused_search(result.audit),
         behavior=behavior_of(result.extra),
+        names_fact=names_fact_of(result.extra),
         text_metrics=_text_metrics_of(result.extra),
         context_docs=_params_int(run.params, "context_docs"),
         fragment_max_chars=_params_int(run.params, "fragment_max_chars"),

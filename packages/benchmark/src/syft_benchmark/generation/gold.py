@@ -296,6 +296,21 @@ def _filled_sentence(question: str, answer: str) -> str:
     return sentence.replace(_MASK, answer)
 
 
+# What a fill-in's writer adds in square brackets ("Prabowo [Subianto,
+# Indonesia's president]"), often from the rest of the story.
+_ADDED = re.compile(r"\s*\[[^\[\]]*\]")
+
+
+def _fill_in_target(question: str, answer: str, index: Sequence[_Sentence]) -> str:
+    """The filled sentence as the source has it: without the writer's
+    bracketed additions, unless only the sentence as written is found."""
+    filled = _filled_sentence(question, answer)
+    bare = _ADDED.sub("", filled)
+    if bare != filled and _exact(bare, index) is not None:
+        return bare
+    return filled
+
+
 def _strings(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -314,7 +329,7 @@ def evidence_for(
         return [
             locate(
                 ANSWER,
-                _filled_sentence(question, answer),
+                _fill_in_target(question, answer, index),
                 index,
                 must_contain=answer,
             )

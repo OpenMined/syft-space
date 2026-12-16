@@ -64,6 +64,25 @@
         />
       </SettingRow>
       <SettingRow
+        label="Material types to skip"
+        help="Articles of these types get no questions. None ticked: none skipped."
+        tip="Each article’s type is named in one short call to the question writer and kept for later runs."
+      >
+        <div class="flex flex-col gap-1" data-testid="material-types">
+          <label
+            v-for="type in MATERIAL_TYPES"
+            :key="type.value"
+            class="flex cursor-pointer items-center gap-2 text-sm"
+          >
+            <Checkbox
+              :model-value="form.excludedMaterialTypes.includes(type.value)"
+              @update:model-value="(on) => setMaterialType(type.value, on === true)"
+            />
+            {{ type.label }}
+          </label>
+        </div>
+      </SettingRow>
+      <SettingRow
         label="Write new questions before each run"
         help="Turn off only if questions are added another way."
         for-id="bm-cycle"
@@ -100,7 +119,7 @@ import ChoiceSelect from './ChoiceSelect.vue'
 import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
 import SetupStep from './SetupStep.vue'
-import { DATASET_MODES, type SetupForm } from './setupForm'
+import { DATASET_MODES, MATERIAL_TYPES, type SetupForm } from './setupForm'
 
 const props = defineProps<{
   dataset: { name: string; dtype: string } | null
@@ -111,6 +130,11 @@ const props = defineProps<{
 }>()
 
 const form = defineModel<SetupForm>('form', { required: true })
+
+function setMaterialType(type: string, on: boolean): void {
+  const rest = form.value.excludedMaterialTypes.filter((item) => item !== type)
+  form.value.excludedMaterialTypes = on ? [...rest, type] : rest
+}
 
 const sourceLabel = computed(() => {
   const dtype = props.dataset?.dtype

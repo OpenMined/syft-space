@@ -143,6 +143,7 @@ describe('generation per kind', () => {
     expect(kindStoppedLabel('ran out of material')).toBe('Out of material')
     expect(kindStoppedLabel('failure streak')).toBe('Failures')
     expect(kindStoppedLabel('cancelled')).toBe('Cancelled')
+    expect(kindStoppedLabel('article cap')).toBe('Article cap')
   })
 
   it('sums drops and lists reasons largest first', () => {

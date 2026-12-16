@@ -59,9 +59,11 @@ from syft_benchmark.generation.slots import (
 from syft_benchmark.generation.validate import review_answer, review_claims
 from syft_benchmark.generation.web_check import (
     CONTROL_NOTE,
+    FLAGGED_NOTE,
     PREMISE_CONFIRMED,
     PUBLIC_KNOWLEDGE,
     WEB_ANSWERABLE,
+    WEB_DISAGREES,
     WebChecker,
     WebCheckSummary,
     WebVerdict,
@@ -74,6 +76,7 @@ from syft_benchmark.generation.web_check import (
     web_checked,
 )
 from syft_benchmark.llm import Provider, cost, judge_provider
+from syft_benchmark.llm.roles import panel_models
 
 # The control gate's or the archive check's call, carried from the check to
 # the decision record.
@@ -153,9 +156,12 @@ class FilterSummary:
         if self.web is None:
             self.web = other.web
             return
-        for name in ("checked", "removed", "kept", "failed", "rechecked"):
+        for name in ("checked", "removed", "kept", "failed", "rechecked", "flagged"):
             setattr(self.web, name, getattr(self.web, name) + getattr(other.web, name))
         self.web.own_training_only |= other.web.own_training_only
+        for model, usd in other.web.cost_by_model.items():
+            got = self.web.cost_by_model.get(model, 0.0)
+            self.web.cost_by_model[model] = round(got + usd, 6)
         self.web.notes += [n for n in other.web.notes if n not in self.web.notes]
 
     def line(self) -> str:
@@ -626,7 +632,7 @@ class Screening:
                 row,
                 PairStatus.ACTIVE,
                 None,
-                note,
+                FLAGGED_NOTE if verdict.disagrees else note,
                 {**meta, **self._web_meta(verdict)},
                 decisions.WEB_CHECK,
                 self._web_record(verdict),
@@ -672,6 +678,8 @@ def _removal(row: QaPair, verdict: WebVerdict) -> tuple[StatusReason, str]:
         return StatusReason.PUBLIC_KNOWLEDGE, PUBLIC_KNOWLEDGE
     if verdict.note == PREMISE_CONFIRMED:
         return StatusReason.PREMISE_CONFIRMED, PREMISE_CONFIRMED
+    if verdict.note == WEB_DISAGREES:
+        return StatusReason.WEB_DISAGREES, WEB_DISAGREES
     return StatusReason.WEB_ANSWERABLE, WEB_ANSWERABLE
 
 
@@ -744,7 +752,7 @@ def filter_pending(
             pass off
         recheck_cohort: With the web check on, also check this cohort's pairs
             already in the set (active, or held back by the cap) that have no
-            verdict from the current ``filter_model``, or whose last check is
+            verdict from the current web check models, or whose last check is
             ``web_check_recheck_days`` old; None — none of them
         recheck_docs: Limit those to pairs from these documents (the window);
             None — no limit
@@ -811,7 +819,7 @@ def _due_in_set(
     check: not yet checked by the current web check model, or checked
     ``web_check_recheck_days`` ago (a control question: only that). Active
     ones first, the newest first."""
-    model = conf.filter_model or ""
+    models = panel_models(conf)
     with session_scope(conf) as session:
         query = select(QaPair).where(
             QaPair.space == space,
@@ -834,7 +842,7 @@ def _due_in_set(
             return recheck_due(row, conf, now)
         if exclusion(row):
             return False
-        return not web_checked(row, model) or recheck_due(row, conf, now)
+        return not web_checked(row, models) or recheck_due(row, conf, now)
 
     rows = [
         row

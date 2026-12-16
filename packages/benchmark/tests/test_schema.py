@@ -44,6 +44,7 @@ def test_the_schema_is_measurement_plus_control_plus_configuration() -> None:
         "search_comparison_results",
         "retrieval_evals",
         "retrieval_eval_results",
+        "material_types",
     }
 
 

@@ -242,6 +242,8 @@ def _judged(verdict: Grade) -> dict[str, Any]:
     out: dict[str, Any] = {"verdict": verdict.verdict.value}
     if verdict.behavior:
         out["behavior"] = verdict.behavior
+    if verdict.names_fact is not None:
+        out["names_fact"] = verdict.names_fact
     if verdict.judge_user:
         out |= {
             "judge_prompt": verdict.judge_user,

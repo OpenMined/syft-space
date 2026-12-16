@@ -17,11 +17,13 @@ from syft_benchmark.generation.shuffle import seed_of, shuffle_options
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    NAMING_RULE,
     NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
     PERIOD_RULE,
     TIGHT_ANSWER_RULE,
+    WHOLE_STORY_RULE,
 )
 
 TTIL_SYSTEM = f"""\
@@ -58,8 +60,9 @@ until Dec 9, 2026" the lie. No two statements may contradict each other.
   - {OWN_JOURNALISM_RULE}
   - {NO_BYLINE_RULE}
   - {ATTRIBUTION_RULE}
-  - {ANCHOR_RULE}
+  - {ANCHOR_RULE} {NAMING_RULE}
   - {PERIOD_RULE}
+  - {WHOLE_STORY_RULE}
   - Write in the SAME language as the fragment.
 
 Respond with ONLY a JSON array of 3 objects. No markdown, no commentary.
@@ -101,7 +104,7 @@ the step or the effect
   - {PERIOD_RULE}
   - Answers: 1-3 sentences, fully grounded in the document. \
 {TIGHT_ANSWER_RULE}
-  - {ANCHOR_RULE}
+  - {ANCHOR_RULE} {NAMING_RULE}
   - Write in the SAME language as the document.
 
 Respond with ONLY a JSON array. No markdown, no commentary.
@@ -161,7 +164,7 @@ Leave out background a reader could know from elsewhere.
 - {OWN_JOURNALISM_RULE}
 - {NO_BYLINE_RULE}
 - {ATTRIBUTION_RULE}
-- {ANCHOR_RULE}
+- {ANCHOR_RULE} {NAMING_RULE}
 
 Write in the SAME language as the document.
 

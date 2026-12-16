@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from syft_benchmark.config import PairStatus, StatusReason
 from syft_benchmark.db.models import Job, QaPair, Result, Run, Target, WriterCall
-from syft_benchmark.generation import decisions, entities, recorded
+from syft_benchmark.generation import decisions, entities, material, recorded
 from syft_benchmark.generation.article_dates import DATE_KEY, URL_KEY
 from syft_benchmark.generation.web_check import is_mirror
 from syft_benchmark.llm.web_search import (
@@ -72,7 +72,7 @@ from syft_benchmark.retrieval.answer_hit import answer_shown
 from syft_benchmark.retrieval.archive_search import ARCHIVE_SEARCH
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE
-from syft_benchmark.runs.result_views import behavior_of
+from syft_benchmark.runs.result_views import behavior_of, names_fact_of
 
 # Excel's limit on the characters of one cell.
 CELL_LIMIT = 32_767
@@ -274,6 +274,23 @@ def _citations(found: Any) -> str:
     return "\n".join(rows)
 
 
+def _panel_verdicts(found: Any) -> str:
+    """Each panel model's web check, one line per model, in the order asked."""
+    rows = []
+    for item in found if isinstance(found, list) else []:
+        if not isinstance(item, dict):
+            continue
+        parts = [str(item.get("verdict") or item.get("error") or "failed")]
+        if item.get("rejects"):
+            parts.append("rejects")
+        if item.get("disagrees"):
+            parts.append("contradicts the web")
+        if item.get("mirror_only"):
+            parts.append("mirrors only")
+        rows.append(f"{item.get('model')}: {', '.join(parts)}")
+    return "\n".join(rows)
+
+
 def _seconds(start: datetime | None, end: datetime | None) -> float | None:
     if start is None or end is None:
         return None
@@ -289,6 +306,7 @@ PAIR_COLS = (
     Col("Article", 30, long=True),
     Col("File", 24),
     Col("Article date", 12),
+    Col("Material type", 18),
     Col("Passage", 60, long=True),
     Col("Writer model", 26),
     Col("Writer prompt (system)", 60, long=True),
@@ -332,6 +350,23 @@ def _writer_calls(session: Session, target: str, rows: Sequence[QaPair]) -> Call
         **pair_calls.writer_calls(session, target, rows),
         **pair_calls.check_calls(session, target, rows),
     }
+
+
+def _material(row: QaPair) -> str | None:
+    """The question's article type as the report names it; None — not named."""
+    code = (row.meta or {}).get(material.META)
+    return material.label(str(code)) if code else None
+
+
+def _material_rows(articles: list[dict[str, Any]]) -> list[list[Any]]:
+    """Articles per material type, and how many each excluded type left out."""
+    rows: list[list[Any]] = []
+    for code, n in material.counts(articles).items():
+        rows.append([f"Material type: {material.label(code)}", n])
+    left_out = [a for a in articles if a.get("excluded")]
+    for code, n in material.counts(left_out).items():
+        rows.append([f"Excluded material type: {material.label(code)}", n])
+    return rows
 
 
 def _details(row: QaPair) -> str:
@@ -390,6 +425,7 @@ def _pair_cells(row: QaPair, calls: Calls) -> list[Any]:
         row.document_title,
         row.file_name,
         (row.meta or {}).get(DATE_KEY),
+        _material(row),
         call.get("passage") or row.context,
         call.get("model") or row.model,
         call.get("system"),
@@ -505,6 +541,7 @@ FILTER_COLS = (
     Col("Archive check prompt (user)", 60, long=True),
     Col("Archive check reply", 60, long=True),
     Col("Web check model", 26),
+    Col("Web check panel", 40, long=True),
     Col("Web check prompt (system)", 60, long=True),
     Col("Web check prompt (user)", 50, long=True),
     Col("Web check answer", 60, long=True),
@@ -518,6 +555,7 @@ FILTER_COLS = (
     Col("Judge reply", 60, long=True),
     Col("Verdict", 12),
     Col("Reasoning", 50, long=True),
+    Col("Contradicts the web", 40, long=True),
     Col("Error", 30, long=True),
     Col("Time (s)", 9),
     Col("Cost (USD)", 10),
@@ -555,6 +593,7 @@ def _filter_cells(d: Decision, job_id: str) -> list[Any]:
         gate.get("user"),
         gate.get("reply"),
         web.get("model"),
+        _panel_verdicts(web.get("panel_verdicts")),
         web.get("system"),
         web.get("user"),
         web.get("answer"),
@@ -568,6 +607,7 @@ def _filter_cells(d: Decision, job_id: str) -> list[Any]:
         web.get("judge_reply"),
         web.get("verdict"),
         web.get("reasoning"),
+        (web.get("disagreement") or "yes") if web.get("disagrees") else None,
         web.get("error"),
         _total(gate.get("latency_s"), web.get("latency_s"), web.get("judge_latency_s")),
         _total(gate.get("cost_usd"), web.get("cost_usd"), web.get("judge_cost_usd")),
@@ -628,6 +668,7 @@ JUDGING_COLS = (
     Col("Judge reply", 60, long=True),
     Col("Verdict", 12),
     Col("Behaviour", 12),
+    Col("Names the right fact", 9),
     Col("Reasoning", 50, long=True),
     Col("Judged without a model", 9),
     Col("Served by", 14),
@@ -842,6 +883,7 @@ def _judging_rows(a: _Answer, primary: str | None, counted: bool) -> list[list[A
         audit.get("judge_raw"),
         result.verdict,
         behavior_of(result.extra),
+        names_fact_of(result.extra),
         result.reasoning,
         audit.get("judged_without_model"),
         result.judge_served_by,
@@ -932,6 +974,8 @@ def _run_rows(
     for role in ("writer", "web_check", "subjects", "judges"):
         rows.append([f"Cost: {role} (USD)", by_role.get(role)])
     rows.append([EXA_COST_ROW, cost.get("exa_usd")])
+    for model, usd in _dict(cost.get("web_check_by_model")).items():
+        rows.append([f"Cost: web_check, {model} (USD)", usd])
     rows += [
         ["Cost of all priced calls (USD)", cost.get("usd_calls")],
         ["Key spend before (USD)", cost.get("spend_before")],
@@ -956,6 +1000,12 @@ def _run_rows(
         ["Primary judge", params.get(job_params.PRIMARY_JUDGE)],
         ["Judge policy", params.get(job_params.JUDGE_POLICY)],
         ["Web check model", params.get(job_params.WEB_CHECK_MODEL)],
+        [
+            "Web check panel",
+            "\n".join(str(m) for m in params.get(job_params.WEB_CHECK_PANEL) or []),
+        ],
+        ["Screening version", params.get(job_params.SCREENING_VERSION)],
+        ["Grading version", params.get(job_params.GRADING_VERSION)],
         ["Web check judge", params.get(job_params.WEB_CHECK_JUDGE)],
         ["Question writer", method.get("generator_model")],
         ["Kinds", "\n".join(str(k) for k in method.get("kinds") or [])],
@@ -978,9 +1028,13 @@ def _run_rows(
         job_params.COST,
         job_params.TIMING,
         job_params.GENERATION,
+        job_params.ARTICLES,
         job_params.PRIMARY_JUDGE,
         job_params.JUDGE_POLICY,
         job_params.WEB_CHECK_MODEL,
+        job_params.WEB_CHECK_PANEL,
+        job_params.SCREENING_VERSION,
+        job_params.GRADING_VERSION,
         job_params.WEB_CHECK_JUDGE,
         job_params.JUDGE_PANEL,
         ARCHIVE_SEARCH,
@@ -990,6 +1044,7 @@ def _run_rows(
             _flat(f"Launch: {key}", value, rows)
     for kind in job_params.generation_of(job):
         _flat(f"Build: {kind.get('kind')}", kind, rows)
+    rows += _material_rows(job_params.article_records(job))
 
     # The methodology snapshot of the job's runs; a value that differed
     # between runs lists each.

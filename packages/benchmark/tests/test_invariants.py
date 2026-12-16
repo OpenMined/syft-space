@@ -77,6 +77,9 @@ def test_only_sources_reads_the_corpus() -> None:
         # The quality check judges a question against its article, at the
         # question writer's address.
         SRC / "generation" / "quality_check.py",
+        # The material type is named from the article, at the question
+        # writer's address.
+        SRC / "generation" / "material.py",
         # The CLI holds the diagnostic command chunks.
         SRC / "cli" / "diagnostics.py",
         # The target check counts chunks but returns none of them —

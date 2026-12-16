@@ -94,6 +94,7 @@ erDiagram
 | `combined_members` | the leaf jobs of a combined job (`kind = combined`), many-to-many, `position` in time order; cascades from either job |
 | `run_aggregates` | cached figures of one job; no row means recompute. Dropping a job's row drops those of the combined jobs holding it |
 | `writer_calls` | a job's writer calls that dropped drafts or failed, one row per call (unique `(job_id, call)`): prompt, reply, the dropped drafts per kind with their reason; no FK, deleted with the job |
+| `material_types` | each article's material type as a model named it, by the article's text fingerprint, with the classifier prompt `version`; a cache, no FK ([02-generation.md](02-generation.md#the-pipeline)) |
 | `installation_settings` | the single (`id = 1`) row of installation overrides |
 | `credentials` | sealed secrets: provider keys and Space tokens |
 | `model_catalog` | one provider's model list per row, as a whole document |
@@ -144,7 +145,7 @@ resuming.
   cohort or the set cap).
   `status_reason`: `grounding`, `retrieval_gate`, `not_answerable`,
   `corpus_contradiction`, `duplicate`, `owner`, `rotation`, `web_answerable`,
-  `public_knowledge`, `premise_confirmed`,
+  `public_knowledge`, `premise_confirmed`, `web_disagrees`,
   `wrong_language`, `ambiguous_entity`, `quality`, `repeated_fact`, `other`. Screened-out
   pairs are kept.
 * **`qa_pairs.meta.gold`** — the question's gold for measuring retrieval:

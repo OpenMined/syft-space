@@ -40,7 +40,7 @@ from syft_benchmark.llm import (
     subject_providers,
 )
 from syft_benchmark.report import Metrics, build_docx, render_markdown, summarize
-from syft_benchmark.report.job_params import record_generation
+from syft_benchmark.report.job_params import record_articles, record_generation
 from syft_benchmark.runs import (
     Progress,
     RunCache,
@@ -340,7 +340,8 @@ def measure(
             )
             streamed = made.screened
             if job_id:
-                record_generation(job_id, made.kind_rows(), conf)
+                record_generation(job_id, made.kind_rows(), conf, plan=made.plan)
+                record_articles(job_id, made.articles, conf)
             # Nothing built AND something refused: nothing built on its own
             # means no new chunks since the last pass.
             out.generated_nothing = bool(made.failures) and made.pairs_made == 0

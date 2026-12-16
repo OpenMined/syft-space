@@ -99,6 +99,15 @@ class Document:
     absolute_path: str = ""
     # The text fingerprint over all its chunks (text_fingerprint).
     fingerprint: str = ""
+    # The article saver's optional header keys ("" when absent): "opinion"
+    # from the page's opinion disclaimer, the outlet or agency a reprint came
+    # from, the credited contributors.
+    kind: str = ""
+    reprint_of: str = ""
+    contributors: str = ""
+    # The material type named before generation (generation/material.py);
+    # "" — not named.
+    material_type: str = ""
 
     @property
     def dated_at(self) -> datetime | None:
@@ -557,6 +566,9 @@ def load_documents(
                 fingerprint=text_fingerprint(
                     [first_body, *(chunk.text for chunk in chunks[1:])]
                 ),
+                kind=header.get("kind", ""),
+                reprint_of=header.get("reprint_of", ""),
+                contributors=header.get("contributors", ""),
             )
         )
 

@@ -46,6 +46,7 @@ __all__ = [
     "acting_as",
     "charge",
     "charge_exa",
+    "charge_web_check_model",
     "cost_meter",
     "cost_of",
     "current",
@@ -76,6 +77,7 @@ class CostMeter:
         self._by_role = dict.fromkeys(ROLES, 0.0)
         self._exa = 0.0
         self._exa_by_role = dict.fromkeys(ROLES, 0.0)
+        self._web_check_by_model: dict[str, float] = {}
 
     def add(self, cost_usd: float | None, role: str | None = None) -> None:
         """Count one call; None is a call the provider did not price."""
@@ -96,6 +98,19 @@ class CostMeter:
             if role in self._by_role:
                 self._by_role[role] += cost_usd
                 self._exa_by_role[role] += cost_usd
+
+    def add_web_check_model(self, model: str, cost_usd: float) -> None:
+        """Note what one web check model's check cost; already in ``by_role``."""
+        with self._lock:
+            got = self._web_check_by_model.get(model, 0.0)
+            self._web_check_by_model[model] = got + cost_usd
+
+    @property
+    def web_check_by_model(self) -> dict[str, float]:
+        """The ``web_check`` role's USD per web check model (its answers, their
+        grading, its Exa searches)."""
+        with self._lock:
+            return dict(self._web_check_by_model)
 
     @property
     def exa_usd(self) -> float:
@@ -231,3 +246,11 @@ def charge_exa(cost_usd: float | None, role: str | None = None) -> None:
     meter = current()
     if meter is not None and cost_usd is not None:
         meter.add_exa(cost_usd, role)
+
+
+def charge_web_check_model(model: str, cost_usd: float) -> None:
+    """Note one web check model's cost on the current meter, if any. Only a
+    breakdown: the calls were charged to the ``web_check`` role already."""
+    meter = current()
+    if meter is not None and cost_usd:
+        meter.add_web_check_model(model, cost_usd)

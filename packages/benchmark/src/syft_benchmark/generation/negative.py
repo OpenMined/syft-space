@@ -20,9 +20,11 @@ from syft_benchmark.generation.quality import reject_reason
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    NAMING_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
     PERIOD_RULE,
+    WHOLE_STORY_RULE,
 )
 
 # What an unanswerable item's answer field opens with.
@@ -33,7 +35,7 @@ Rules:
 1. The question must be standalone. Never write "the text", "the fragment", \
 "the document" or "according to the article". Name the subject explicitly, \
 so that the question still makes sense to someone who has never seen the \
-fragment.
+fragment. {WHOLE_STORY_RULE}
 2. Name every person, organisation and product so it is identifiable \
 without the story: full name plus role or affiliation, a product with its \
 maker. Never make a first name, a pseudonym or an anonymous source the \
@@ -45,7 +47,7 @@ opinion, an assessment, a prediction or a forecast: those have no right \
 answer at all, and the benchmark would be measuring nothing.
 5. {NO_BYLINE_RULE}
 6. {OWN_JOURNALISM_RULE}
-7. {ANCHOR_RULE} {PERIOD_RULE}
+7. {ANCHOR_RULE} {NAMING_RULE} {PERIOD_RULE}
 8. Write the question in the SAME language as the fragment.
 """
 

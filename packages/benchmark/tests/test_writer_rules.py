@@ -16,9 +16,12 @@ from datetime import UTC, datetime
 
 import pytest
 
+from syft_benchmark.config import Settings
+from syft_benchmark.generation import pipeline
 from syft_benchmark.generation.extractive import COMBINED_SYSTEM
 from syft_benchmark.generation.generators import (
     GENERATORS,
+    Scope,
     document_prompt,
     user_prompt,
 )
@@ -27,12 +30,15 @@ from syft_benchmark.generation.wording import (
     ATTRIBUTION_RULE,
     FILL_IN_DATE_RULE,
     FILL_IN_TIME_RULE,
+    NAMING_RULE,
     NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
     PERIOD_RULE,
     TIGHT_ANSWER_RULE,
+    WHOLE_STORY_RULE,
 )
+from syft_benchmark.llm.roles import Provider
 from syft_benchmark.sources import Chunk, Document
 
 PROMPTS = {
@@ -100,8 +106,11 @@ def test_every_date_carries_its_year() -> None:
 
 def test_the_rules_hold_no_braces() -> None:
     for rule in (
+        ANCHOR_RULE,
         ATTRIBUTION_RULE,
         FILL_IN_DATE_RULE,
+        NAMING_RULE,
+        WHOLE_STORY_RULE,
         NEWS_RULE,
         NO_BYLINE_RULE,
         OWN_JOURNALISM_RULE,
@@ -250,16 +259,15 @@ def test_without_a_wrong_weekday_the_prompt_has_no_note() -> None:
     assert document_prompt(doc, 1).endswith(f'{DATED}\n"""\n\nGenerate 1.')
 
 
-def test_the_trap_writer_sees_the_rest_of_the_story() -> None:
-    # A trap the rest of the article answers fails the gate.
+def test_every_chunk_writer_sees_the_rest_of_the_story() -> None:
+    # A trap the rest of the article answers fails the gate; a fragment names
+    # an event, an abbreviation or a person no better than the rest of the
+    # story does (la diaria, The Atlantic 13-15.12: ambiguous entities).
     first = _chunk(0, DATED)
     rest = _chunk(1, "Ketua DPR Puan Maharani memimpin rapat itu.")
     doc = _doc(first, rest)
-    trap = GENERATORS["unanswerable_property"]
-    assert trap.whole_story
-    assert not any(
-        spec.whole_story for key, spec in GENERATORS.items() if spec is not trap
-    )
+    for key, spec in GENERATORS.items():
+        assert spec.whole_story is (spec.scope is Scope.CHUNK), key
     shown = user_prompt(doc, first, 2, whole_story=True)
     assert "The rest of the story:" in shown
     assert "Puan Maharani" in shown
@@ -270,4 +278,94 @@ def test_the_trap_writer_sees_the_rest_of_the_story() -> None:
     )
     assert "absent from the fragment and from the rest of the story" in _flat(
         "unanswerable_property"
+    )
+
+
+def _writer_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    users: list[str] = []
+
+    def fake_chat(system: str, user: str, **_: object) -> tuple[str, dict]:
+        users.append(user)
+        return "[]", {}
+
+    monkeypatch.setattr(pipeline, "chat", fake_chat)
+    return users
+
+
+def test_the_writer_calls_send_the_rest_of_the_story(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    users = _writer_calls(monkeypatch)
+    first = _chunk(0, DATED)
+    doc = _doc(first, _chunk(1, "Ketua DPR Puan Maharani memimpin rapat itu."))
+    role = Provider(role="generator", url="http://llm/v1", api_key="", model="m")
+    conf = Settings()
+    pipeline._extractive_for_chunk(doc, first, ("named_entity_masking",), conf, role)
+    pipeline._run_llm_generator(GENERATORS["mcq"], doc, first, conf, role)
+    assert len(users) == 2
+    for user in users:
+        assert "The rest of the story:" in user
+        assert "Puan Maharani" in user
+
+
+# --- naming: people, abbreviations, events -------------------------------------
+
+
+@pytest.mark.parametrize("writer", sorted(PROMPTS))
+def test_every_writer_names_people_abbreviations_and_events(writer: str) -> None:
+    # Quality check, ambiguous entity: "el partido", "la última encuesta",
+    # Urupabol, a surname (la diaria, The Atlantic 13-15.12).
+    assert NAMING_RULE in PROMPTS[writer]
+
+
+def test_the_naming_rule_pins_events_and_skips_unexplained_abbreviations() -> None:
+    flat = " ".join(NAMING_RULE.split())
+    assert "Name a person by full name and role the first time" in flat
+    assert '"Indonesian President Prabowo Subianto"' in flat
+    assert "unless any reader abroad knows it (UN, NATO, FIFA)" in flat
+    assert "(a match, tournament, poll or survey, meeting, session, election)" in flat
+    assert "with its date, year included, and its competition or body" in flat
+    assert '"la encuesta de Equipos Consultores de noviembre de 2026"' in flat
+    assert 'never "el partido", "la última encuesta"' in flat
+    assert "never spells out an abbreviation or leaves an event undated" in flat
+    assert "build nothing on it" in flat
+    # Stated once: the anchor rule keeps time and authorship only.
+    assert "Prabowo" not in ANCHOR_RULE
+
+
+@pytest.mark.parametrize(
+    "writer",
+    [
+        key
+        for key in sorted(PROMPTS)
+        if key == "fill_in" or GENERATORS[key].scope is Scope.CHUNK
+    ],
+)
+def test_chunk_writers_build_on_the_fragment_and_name_from_the_story(
+    writer: str,
+) -> None:
+    assert WHOLE_STORY_RULE in PROMPTS[writer]
+    flat = " ".join(WHOLE_STORY_RULE.split())
+    assert 'The text under "The rest of the story" is context only' in flat
+    assert "on the fragment alone" in flat
+    assert "an event's date and competition or body" in flat
+    assert "to tell the news this story reports from the background" in flat
+
+
+@pytest.mark.parametrize("writer", ["multihop_synthesis", "tiered_explanation"])
+def test_document_writers_get_no_rest_of_the_story_rule(writer: str) -> None:
+    assert WHOLE_STORY_RULE not in PROMPTS[writer]
+
+
+def test_a_fill_in_adds_from_the_story_in_brackets_never_by_the_blank() -> None:
+    flat = _flat("fill_in")
+    assert "and the fragment or the rest of the story says more" in flat
+    assert (
+        '"el partido [Peñarol-Nacional del Torneo Clausura, 30 de noviembre de '
+        '2026]"' in flat
+    )
+    assert "never next to the blank" in flat
+    assert (
+        "The sentence stays verbatim; whatever the rest of the story adds goes "
+        "in square brackets." in flat
     )

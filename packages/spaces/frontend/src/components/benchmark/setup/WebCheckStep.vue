@@ -67,6 +67,32 @@
         <ChoiceSelect id="bm-check-engine" v-model="form.webCheckEngine" :choices="engines" />
       </SettingRow>
       <SettingRow
+        label="More web check models"
+        tip="Each one also tries every question with its own search; a question any of them answers is removed. Each model adds its own cost per question. Not a model you test: it would remove exactly what that model knows."
+        for-id="bm-check-panel"
+      >
+        <ModelPicker
+          :model-value="form.webCheckPanel"
+          multiple
+          trigger-id="bm-check-panel"
+          add-label="Add a model…"
+          placeholder="None"
+          :connection-id="connectionId"
+          @update:model-value="(v) => (form.webCheckPanel = asList(v))"
+        />
+      </SettingRow>
+      <SettingRow
+        label="When the web contradicts a question"
+        tip="A web check model gives another value for the fact asked and names its sources: the article may be wrong. Marked questions are flagged in the export for you to check."
+        for-id="bm-check-disagreement"
+      >
+        <ChoiceSelect
+          id="bm-check-disagreement"
+          v-model="form.webDisagreement"
+          :choices="WEB_DISAGREEMENTS"
+        />
+      </SettingRow>
+      <SettingRow
         label="When you return a question by hand"
         tip="Whether the web check may remove it again."
         for-id="bm-manual-priority"
@@ -89,10 +115,16 @@ import ChoiceSelect from './ChoiceSelect.vue'
 import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
 import SetupStep from './SetupStep.vue'
-import { asString } from './models'
+import { asList, asString } from './models'
 import { computed } from 'vue'
 import type { BenchmarkCapabilities } from '@/api/types'
-import { MANUAL_PRIORITIES, WEB_CHECK_ENGINES, engineChoices, type SetupForm } from './setupForm'
+import {
+  MANUAL_PRIORITIES,
+  WEB_CHECK_ENGINES,
+  WEB_DISAGREEMENTS,
+  engineChoices,
+  type SetupForm,
+} from './setupForm'
 
 const props = defineProps<{
   connectionId: string

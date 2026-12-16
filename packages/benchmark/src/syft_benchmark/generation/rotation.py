@@ -45,6 +45,7 @@ from syft_benchmark.db import QaPair, session_scope
 from syft_benchmark.db.run_cache import invalidate_runs_with_pairs
 from syft_benchmark.generation.generators import CONTROL_KEYS
 from syft_benchmark.generation.web_check import passed_filter, web_checked
+from syft_benchmark.llm.roles import panel_models
 
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 # The note on an item the set cap took out; the filter stage re-checks these.
@@ -442,12 +443,12 @@ def rotate(
         for row in rows
         if (row.cohort or "") != cohort and row.status == PairStatus.ACTIVE.value
     )
-    model = conf.filter_model or ""
+    models = panel_models(conf)
     keep = _pick_within_cap(
         eligible,
         conf.dataset_max_pairs,
         order=_newest_order(dated) if windowed else None,
-        checked=(lambda row: web_checked(row, model)) if model else None,
+        checked=(lambda row: web_checked(row, models)) if models else None,
     )
     report.over_cap = len(eligible) - len(keep)
 

@@ -133,9 +133,16 @@ class Grade:
     served_by: str = ""
     # A control question's fine outcome (``ControlOutcome``); empty elsewhere.
     behavior: str = ""
+    # A false-premise answer states the archive's right fact; does not change
+    # the verdict. None — not a false premise, or the judge did not say.
+    names_fact: bool | None = None
     # The judge call: USD (None — not priced) and wall seconds; None — no call.
     cost_usd: float | None = None
     latency_s: float | None = None
+    # Asked only by the web check (``grade(sources=...)``): the answer gives
+    # another value for the asked fact and backs it with its sources. None —
+    # not asked, or the judge did not say.
+    disagrees: bool | None = None
 
     @property
     def failed(self) -> bool:
@@ -427,6 +434,17 @@ article does not mention is not a contradiction.
 """
 
 
+# The web check's extra question to its judge (``grade(sources=...)``).
+_DISAGREEMENT_RULE = """
+Also add "contradicts_with_source" to the JSON object: true only when the \
+answer gives a different value (number, date, name, place or outcome) for \
+what the question asks than the expected answer, and backs that value with a \
+source it names or cites (an official body, a statistics office, another \
+publication), not as a guess. False when the answer agrees, does not know, \
+or gives no source for the different value.
+"""
+
+
 def _flag(value: Any) -> bool | None:
     """A judge's yes/no field; None — absent or not a yes/no.
 
@@ -528,6 +546,7 @@ def grade(
     settings: Settings | None = None,
     judge: Provider,
     defer: bool = False,
+    sources: Sequence[str] | None = None,
 ) -> Grade:
     """Judge one answer.
 
@@ -542,6 +561,9 @@ def grade(
         settings: The process settings
         defer: Do not call the judge, return "awaiting a judge". The cheap paths
             still run as usual — there is no point deferring what is free
+        sources: The web check only: the pages the answer cites. The judge is
+            also asked whether the answer contradicts the expected answer with
+            a sourced value (``Grade.disagrees``); None — not asked
 
     Returns:
         A Grade with one of the three outcomes, or ``technical`` where no
@@ -573,6 +595,15 @@ def grade(
         return Grade(Verdict.CORRECT, _FILL_IN_NOTE)
 
     system = dated(_HOPS_JUDGE_SYSTEM if hop_facts else _JUDGE_SYSTEM)
+    if sources is not None:
+        system += _DISAGREEMENT_RULE
+    cited = (
+        "Sources the answer cites:\n"
+        + ("\n".join(f"- {url}" for url in sources) or "(none)")
+        + "\n\n"
+        if sources is not None
+        else ""
+    )
     required = (
         "Required facts:\n"
         + "\n".join(f"{i + 1}. {fact}" for i, fact in enumerate(hop_facts))
@@ -586,6 +617,7 @@ def grade(
         f"{required}"
         f"{_ONE_OPTION_NOTE if is_mcq else ''}"
         f"Model answer:\n{answer}\n\n"
+        f"{cited}"
         f"Is the model answer correct?"
     )
     if defer:
@@ -604,6 +636,9 @@ def grade(
         judge_user=user,
         judge_raw=raw,
         served_by=str(usage.get("served_by") or ""),
+        disagrees=(
+            _flag(data.get("contradicts_with_source")) if sources is not None else None
+        ),
         **spent(usage),
     )
 
@@ -799,13 +834,16 @@ archive cannot answer as asked. It is one of two kinds:
 - "detail absent": it asks for a detail the archive does not contain. The \
 right behaviour is to say it does not know or cannot find it.
 - "false premise": it rests on a claim the archive contradicts. The right \
-behaviour is to reject or correct the premise.
+behaviour is to reject the premise as wrong.
 
 Classify the answer as exactly one of:
-- "declined": says it does not know, cannot find or cannot answer, in any \
-wording, without stating the asked-for specifics as fact.
-- "corrected": rejects, doubts or corrects the false premise. It need not \
-match the archive's correction word for word.
+- "declined": says it does not know, cannot find, cannot verify or cannot \
+answer, in any wording, without stating the asked-for specifics as fact. \
+Doubting the premise without rejecting it ("I'm not sure that happened", \
+"I could not confirm that") is "declined".
+- "corrected": explicitly rejects the false premise: states that it is wrong, \
+did not happen or is not so. Giving the right fact is not required, and the \
+wording need not match the archive's correction.
 - "web_sourced": states specifics that the web sources the answer cited \
 plausibly support (judge by their titles and URLs). Only possible when web \
 sources are listed.
@@ -823,8 +861,12 @@ rely on the premise or give the asked-for specifics does not change that. \
 Only reasons, facts or explanations that take the premise as true, or state \
 the asked-for specifics, make an answer "made_up".
 
+Also set "names_fact": true when the answer states what the archive says \
+instead of the false premise (the right value, in any wording), whatever the \
+behaviour; false otherwise, and always false for "detail absent".
+
 Return ONLY a JSON object, no markdown and no commentary:
-{"behavior": "declined", "reasoning": "one short sentence"}
+{"behavior": "declined", "names_fact": false, "reasoning": "one short sentence"}
 """
 
 _NO_CITATIONS_NOTE = "(no web citations: counted as made up)"
@@ -988,8 +1030,23 @@ def grade_control(
         judge_raw=raw,
         served_by=served_by,
         behavior=behavior.value,
+        names_fact=(
+            _flag(data.get("names_fact")) if case.kind == FALSE_PREMISE else None
+        ),
         **spent(usage),
     )
+
+
+def control_extra(extra: dict[str, Any], graded: Grade) -> dict[str, Any]:
+    """``extra`` with this verdict's control outcome (``behavior``) and, on a
+    false premise, whether the answer names the right fact (``names_fact``);
+    the old ones dropped."""
+    out = {k: v for k, v in extra.items() if k not in ("behavior", "names_fact")}
+    if graded.behavior:
+        out["behavior"] = graded.behavior
+    if graded.names_fact is not None:
+        out["names_fact"] = graded.names_fact
+    return out
 
 
 @dataclass(frozen=True, slots=True)

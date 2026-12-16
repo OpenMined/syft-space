@@ -29,6 +29,7 @@ MODEL_FIELDS: tuple[str, ...] = (
     "filter_model",
     "filter_judge_model",
     "quality_check_model",
+    "web_check_panel",
 )
 
 # The snapshot that ships with the code: the floor under the table, read

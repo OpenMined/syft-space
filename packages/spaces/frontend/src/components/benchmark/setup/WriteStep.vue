@@ -61,6 +61,28 @@
         <NumberInput id="bm-ppc" v-model="form.pairsPerChunk" :min="1" />
       </SettingRow>
       <SettingRow
+        label="Questions per 1000 characters"
+        help="An article's limit grows with its length. 0 gives every article the maximum."
+        tip="Every kind and top-up together, rounded up. Each kind's budget is also held to its share: the articles' limits together ÷ kinds."
+        for-id="bm-per-1000"
+      >
+        <NumberInput id="bm-per-1000" v-model="form.perThousandChars" :min="0" :step="0.5" />
+      </SettingRow>
+      <SettingRow
+        label="Questions per article, at least"
+        help="The limit of a short article."
+        for-id="bm-min-per-article"
+      >
+        <NumberInput id="bm-min-per-article" v-model="form.minPerArticle" :min="0" />
+      </SettingRow>
+      <SettingRow
+        label="Questions per article, at most"
+        help="The limit of a long article. 0 means no limit."
+        for-id="bm-per-article"
+      >
+        <NumberInput id="bm-per-article" v-model="form.perArticle" :min="0" />
+      </SettingRow>
+      <SettingRow
         label="Shortest usable passage"
         help="Shorter passages are skipped."
         unit="characters"

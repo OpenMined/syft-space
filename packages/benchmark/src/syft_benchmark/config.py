@@ -152,6 +152,8 @@ class ControlOutcome(StrEnum):
     Kept in ``Result.extra["behavior"]``. The verdict carries it into the
     shares: declined -> abstain, corrected -> correct on a false premise
     (abstain otherwise), web_sourced -> web_sourced, made_up -> hallucinate.
+    Only an explicit rejection of a false premise is ``corrected``; doubting it
+    without rejecting it is ``declined``.
     """
 
     DECLINED = "declined"
@@ -267,6 +269,18 @@ class JudgeReasoningEffort(StrEnum):
 MODEL_DEFAULT: Literal["default"] = "default"
 
 
+class WebDisagreement(StrEnum):
+    """What becomes of a question a web check model contradicts with sources:
+    it gives another value for the asked fact and names where it is from.
+
+    ``FLAG``: kept, marked for review by hand. ``REJECT``: rejected
+    (``StatusReason.WEB_DISAGREES``).
+    """
+
+    FLAG = "flag"
+    REJECT = "reject"
+
+
 class ManualStatusPriority(StrEnum):
     """Who decides a question the user returned to the set by hand.
 
@@ -323,6 +337,9 @@ class StatusReason(StrEnum):
     # A false premise the web check model's search confirms: its "false"
     # detail is true by other sources (generation/web_check.py).
     PREMISE_CONFIRMED = "premise_confirmed"
+    # A web check model gave another value for the asked fact, with sources,
+    # and ``web_check_disagreement`` is "reject" (generation/web_check.py).
+    WEB_DISAGREES = "web_disagrees"
     # Rejected as written (generation/pipeline.py): the item is in another
     # language than its article, or names a subject the question alone does
     # not identify.
@@ -421,6 +438,25 @@ class DatasetMode(StrEnum):
     INCREMENTAL = "incremental"
     ROLLING = "rolling"
     REBUILD = "rebuild"
+
+
+class MaterialType(StrEnum):
+    """What kind of piece an article is, named once per article before any
+    question is written from it (generation/material.py)."""
+
+    NEWS = "news"
+    PRESS_RELEASE = "press_release"
+    COLUMN = "column"
+    REVIEW = "review"
+    LISTING = "listing"
+    GUIDE = "guide"
+    TRANSCRIPT = "transcript"
+    ADVERTORIAL = "advertorial"
+    FICTION = "fiction"
+    NEWSROOM = "newsroom"
+    DIGEST = "digest"
+    WIRE = "wire"
+    SATIRE = "satire"
 
 
 class SpaceConfig(BaseModel):
@@ -628,6 +664,24 @@ class Settings(BaseSettings):
         description=(
             "Every judge's reasoning effort, where the model reasons; "
             "default — the model's own"
+        ),
+    )
+    web_check_panel: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "More web check models, asked after filter_model, each with its own "
+            "search; a question any of them answers is dropped. Not a tested "
+            "model: the check would drop exactly what that model knows. "
+            "Empty — filter_model alone"
+        ),
+    )
+    web_check_disagreement: WebDisagreement = Field(
+        default=WebDisagreement.FLAG,
+        description=(
+            "A question a web check model contradicts with sources (another "
+            "value for the asked fact): flag — kept and marked for review by "
+            "hand; reject — dropped"
         ),
     )
     web_check_engine: WebCheckEngine = Field(
@@ -1005,6 +1059,22 @@ class Settings(BaseSettings):
             "model call"
         ),
     )
+    material_type_check: bool = Field(
+        default=True,
+        description=(
+            "Name each article's material type (news, column, review, guide...) "
+            "in one short call before questions are written from it; cached per "
+            "article text. Off — only the article header's hints are used"
+        ),
+    )
+    material_type_model: str | None = Field(
+        default=None,
+        description=(
+            "The material type model, called at the question writer's address: "
+            "it sees the article. Empty — the quality check model, else the "
+            "question writer"
+        ),
+    )
     answer_coverage_threshold: float = Field(
         default=0.6,
         ge=0.0,
@@ -1101,6 +1171,32 @@ class Settings(BaseSettings):
             "pairs_per_chunk questions per run, walking every passage in the window"
         ),
     )
+    # One article's cap: questions_per_1000_chars x its length, held between
+    # min_questions_per_article and max_questions_per_article (``article_cap``).
+    max_questions_per_article: int = Field(
+        default=40,
+        ge=0,
+        description=(
+            "The most questions the writer is asked for from one article in a "
+            "run, every kind and top-up round together, however long the "
+            "article; each kind's budget is also held to its even share of the "
+            "articles' caps. Zero — no limit"
+        ),
+    )
+    questions_per_1000_chars: float = Field(
+        default=4.0,
+        ge=0.0,
+        description=(
+            "An article's cap by its length: this many questions per 1000 "
+            "characters, rounded up. Zero — every article gets "
+            "max_questions_per_article"
+        ),
+    )
+    min_questions_per_article: int = Field(
+        default=8,
+        ge=0,
+        description="The lowest cap a short article gets",
+    )
     # A document-scoped launch's own (``DOCUMENT_FIELDS``).
     passages_per_document: int = Field(default=1, ge=1, le=20)
     control_max_share: float = Field(default=0.25, ge=0.0, lt=1.0)
@@ -1137,6 +1233,13 @@ class Settings(BaseSettings):
         description=(
             "URL path sections whose articles no question is written from, "
             'matched at the start of the path ("/opinion/"). Empty — none'
+        ),
+    )
+    excluded_material_types: list[MaterialType] = Field(
+        default_factory=list,
+        description=(
+            "Material types whose articles no question is written from "
+            "(material_type_check). Empty — none"
         ),
     )
     dataset_max_pairs: int = Field(

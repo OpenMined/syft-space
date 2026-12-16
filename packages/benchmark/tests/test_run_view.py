@@ -910,6 +910,9 @@ def test_a_launch_keeps_the_judging_it_ran_with(
             assert policy in {p.value for p in JudgePolicy}
             assert row.params.pop("web_check_model") == ""
             assert row.params.pop("web_check_judge") == ""
+            assert row.params.pop("web_check_panel") == []
+            assert row.params.pop("screening_version") == 2
+            assert row.params.pop("grading_version") == 2
             assert row.params.pop("cost")["usd"] is None
             assert row.params.pop("manual_status_priority") == "filter"
             snapshot = row.params.pop("settings_snapshot")

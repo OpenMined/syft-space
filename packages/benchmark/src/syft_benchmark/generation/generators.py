@@ -14,7 +14,7 @@ from enum import StrEnum
 from typing import Any
 
 from syft_benchmark.config import ExpectedBehavior
-from syft_benchmark.generation import article_text, weekdays
+from syft_benchmark.generation import article_text, material, weekdays
 from syft_benchmark.generation.abstractive import (
     MULTIHOP_SYSTEM,
     TIERED_SYSTEM,
@@ -35,11 +35,13 @@ from syft_benchmark.generation.shuffle import LETTERS, shuffle_options
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
     ATTRIBUTION_RULE,
+    NAMING_RULE,
     NEWS_RULE,
     NO_BYLINE_RULE,
     OWN_JOURNALISM_RULE,
     PERIOD_RULE,
     TIGHT_ANSWER_RULE,
+    WHOLE_STORY_RULE,
 )
 from syft_benchmark.sources import Chunk, Document
 
@@ -48,7 +50,8 @@ MAX_DOCUMENT_CHARS = 12000
 
 _RULES = f"""\
 Rules:
-1. Every question must be fully answerable from the fragment alone.
+1. Every question must be fully answerable from the fragment alone. \
+{WHOLE_STORY_RULE}
 2. Questions must be standalone. Never write "the text", "the fragment", \
 "the document", "the article" or "according to the article". Name the subject \
 explicitly instead, so that the question still makes sense to someone who \
@@ -57,7 +60,7 @@ has never seen the fragment.
 without the story: full name plus role or affiliation ("Sarah Chen, the \
 CFO of Stripe"), a product with its maker. Never make a first name, a \
 pseudonym or an anonymous source the subject of a question; if the \
-fragment names someone no better, ask about something else.
+story names someone no better, ask about something else.
 4. Never point at something with "this", "that", "these", "those" — no "this \
 statement", "that decision", "these measures". The reader sees your question \
 alone, with no earlier question to point back to. Name the thing instead.
@@ -70,7 +73,7 @@ several things: pin the question to a detail that identifies the answer.
 9. {NO_BYLINE_RULE}
 10. {ATTRIBUTION_RULE}
 11. Use only what the fragment states. Invent nothing.
-12. {ANCHOR_RULE} {PERIOD_RULE}
+12. {ANCHOR_RULE} {NAMING_RULE} {PERIOD_RULE}
 13. Write the question and the answer in the SAME language as the fragment.
 """
 
@@ -138,8 +141,10 @@ class Generator:
         single_item: The reply is one JSON object holding one item per unit,
             not an array of ``n`` items. Such an item is long, so its call
             starts from the shared answer ceiling
-        whole_story: A chunk-scope writer also sees the rest of the document,
-            so that it asks for nothing the article states elsewhere
+        whole_story: A chunk-scope writer also sees the rest of the document:
+            names, expansions and event dates the fragment leaves out, and
+            what the article states elsewhere. Questions are still built on
+            the fragment, which stays the pair's context
     """
 
     key: str
@@ -168,6 +173,8 @@ def document_header(doc: Document) -> list[str]:
         lines.append(f"Author: {doc.author}")
     if doc.published_at is not None:
         lines.append(f"Published: {doc.published_at.date().isoformat()}")
+    if doc.material_type:
+        lines.append(f"Material type: {material.label(doc.material_type)}")
     return lines
 
 
@@ -206,7 +213,9 @@ def document_prompt(doc: Document, tasks: int) -> str:
     """The whole document and how many items are wanted from it."""
     header = "\n".join(document_header(doc))
     text = writer_passage(doc, None)
-    note = "".join(f"{line}\n" for line in wrong_weekdays(doc, text))
+    note = "".join(
+        f"{line}\n" for line in [*wrong_weekdays(doc, text), *material.writer_rule(doc)]
+    )
     return f'{header}\n\nText:\n"""\n{text}\n"""\n{note}\nGenerate {tasks}.'
 
 
@@ -230,6 +239,7 @@ def user_prompt(
     if rest:
         lines += ["", "The rest of the story:", '"""', rest, '"""']
     lines += wrong_weekdays(doc, f"{passage}\n\n{rest}")
+    lines += material.writer_rule(doc)
     lines += ["", f"Generate exactly {pairs} pairs."]
     return "\n".join(lines)
 
@@ -347,6 +357,7 @@ GENERATORS: dict[str, Generator] = {
         system="",  # the prompt is shared, see extractive.COMBINED_SYSTEM
         clean=_clean_qa,
         tokens_per_pair=90,
+        whole_story=True,
     ),
     "numeric_masking": Generator(
         key="numeric_masking",
@@ -356,6 +367,7 @@ GENERATORS: dict[str, Generator] = {
         system="",
         clean=_clean_qa,
         tokens_per_pair=90,
+        whole_story=True,
     ),
     "temporal_masking": Generator(
         key="temporal_masking",
@@ -365,6 +377,7 @@ GENERATORS: dict[str, Generator] = {
         system="",
         clean=_clean_qa,
         tokens_per_pair=90,
+        whole_story=True,
     ),
     "mcq": Generator(
         key="mcq",
@@ -374,6 +387,7 @@ GENERATORS: dict[str, Generator] = {
         system=_MCQ_SYSTEM,
         clean=_clean_mcq,
         tokens_per_pair=280,
+        whole_story=True,
     ),
     "two_truths_one_lie": Generator(
         key="two_truths_one_lie",
@@ -383,6 +397,7 @@ GENERATORS: dict[str, Generator] = {
         system=TTIL_SYSTEM,
         clean=clean_ttil,
         tokens_per_pair=420,
+        whole_story=True,
     ),
     "multihop_synthesis": Generator(
         key="multihop_synthesis",
@@ -413,6 +428,7 @@ GENERATORS: dict[str, Generator] = {
         system=_QA_SYSTEM,
         clean=_clean_qa,
         tokens_per_pair=190,
+        whole_story=True,
     ),
     # The control set: no answer in the corpus. Without it only answering is
     # measured, not what the pair does when there is nothing to answer from.
@@ -437,6 +453,7 @@ GENERATORS: dict[str, Generator] = {
         clean=clean_false_premise,
         tokens_per_pair=240,
         expected=ExpectedBehavior.CORRECT_PREMISE,
+        whole_story=True,
     ),
 }
 

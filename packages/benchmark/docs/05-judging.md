@@ -156,6 +156,16 @@ every sentence only says it does not know (and that passes the abstention
 check) is turned into `declined`, noted in the reasoning; `corrected` is never
 changed. The behaviour is stored in `results.extra.behavior`.
 
+A false premise is `corrected` only when the answer explicitly rejects it
+(says it is wrong or did not happen), with or without the right fact. Doubt
+without rejection ("I'm not sure that happened", "I could not confirm it") is
+`declined`, like any non-committal answer; going along with the premise is
+`made_up`. On a false premise the judge also says whether the answer states the
+archive's right fact: `results.extra.names_fact` (Judging sheet "Names the
+right fact", `names_fact` in the results and question-detail API). It does not
+change the verdict. Each job records `grading_version` (2: this rule and
+`names_fact`; absent — doubt counted as `corrected`).
+
 **Today's date.** Every judge prompt (free-text, key facts, article check,
 grounded check, behaviour, the web check's grading and the chat export) ends
 with today's UTC date, read at call time, and a line that events after the judge's training

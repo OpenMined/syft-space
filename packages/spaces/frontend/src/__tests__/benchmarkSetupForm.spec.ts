@@ -260,6 +260,20 @@ describe('the save request', () => {
     expect(req.probe.chunks_per_run).toBe(Math.ceil(1000 / (2 * 8)))
   })
 
+  it('reads and writes the per-article cap by length, 4 per 1000 characters, 8 to 40 when unset', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect([form.perThousandChars, form.minPerArticle, form.perArticle]).toEqual([4, 8, 40])
+    form.perThousandChars = 2.5
+    form.minPerArticle = 5
+    const probe = buildRequest(target, form, KEYS).probe
+    expect([probe.questions_per_1000_chars, probe.min_questions_per_article]).toEqual([2.5, 5])
+    form.perArticle = 8
+    expect(buildRequest(target, form, KEYS).probe.max_questions_per_article).toBe(8)
+    form.perArticle = 0
+    expect(buildRequest(target, form, KEYS).probe.max_questions_per_article).toBe(0)
+  })
+
   it('requires at least one kind ticked', () => {
     const target = makeTarget()
     const form = formFromTarget(target, KEYS)
@@ -435,6 +449,20 @@ describe('web search settings', () => {
     expect(formFromTarget(saved, KEYS).webExcludedDomains).toBe('a.com, b.com')
   })
 
+  it('stores the material types to skip on the probe, none by default', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect(form.excludedMaterialTypes).toEqual([])
+    expect(buildRequest(target, form, KEYS).probe!.excluded_material_types).toEqual([])
+    form.excludedMaterialTypes = ['transcript', 'guide', 'unknown']
+    expect(buildRequest(target, form, KEYS).probe!.excluded_material_types).toEqual([
+      'guide',
+      'transcript',
+    ])
+    const saved = makeTarget({ probe: { excluded_material_types: ['guide'] } })
+    expect(formFromTarget(saved, KEYS).excludedMaterialTypes).toEqual(['guide'])
+  })
+
   it('stores the URL sections to skip on the probe, none by default', () => {
     const target = makeTarget()
     const form = formFromTarget(target, KEYS)
@@ -608,6 +636,30 @@ describe('web check gate and speed', () => {
     const req = buildRequest(target, form, KEYS)
     expect(req.instrument).toMatchObject({ manual_status_priority: 'manual', concurrency: 32 })
     expect(req.probe.endpoint_concurrency).toBe(4)
+  })
+
+  it('stores the web check panel without the first model, and the disagreement action', () => {
+    const target = makeTarget({ instrument: { filter_model: 'openai/gpt-5.1' } })
+    const form = formFromTarget(target, KEYS)
+    expect(form.webCheckPanel).toEqual([])
+    expect(form.webDisagreement).toBe('flag')
+    form.webCheckPanel = ['google/gemini-3-flash', 'openai/gpt-5.1', 'google/gemini-3-flash']
+    form.webDisagreement = 'reject'
+    expect(buildRequest(target, form, KEYS).instrument).toMatchObject({
+      web_check_panel: ['google/gemini-3-flash'],
+      web_check_disagreement: 'reject',
+    })
+    const saved = makeTarget({
+      instrument: { web_check_panel: ['x-ai/grok-5'], web_check_disagreement: 'other' },
+    })
+    expect(formFromTarget(saved, KEYS).webCheckPanel).toEqual(['x-ai/grok-5'])
+    expect(formFromTarget(saved, KEYS).webDisagreement).toBe('flag')
+  })
+
+  it('will not run with a tested model on the web check panel', () => {
+    const form = { webCheckModel: 'openai/gpt-5.1', webCheckPanel: ['a/b', 'c/d'], models: ['c/d'] }
+    expect(runProblemsOf(form)).toEqual(['Take the tested models off the web check panel: c/d.'])
+    expect(runProblemsOf({ ...form, models: [] })).toEqual([])
   })
 
   it('reads an unknown rule as the web check deciding, and clamps requests to 1..64', () => {

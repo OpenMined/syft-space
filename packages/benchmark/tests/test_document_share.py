@@ -123,6 +123,8 @@ def _build(
         "chunks_per_run": 3,
         "document_window_days": 0,
         "concurrency": 1,
+        # The budgets before the per-article cap; the cap has its own test.
+        "max_questions_per_article": 0,
     }
     settings.update(kwargs.pop("settings", {}))
     return pipeline.generate_for_space(
@@ -176,3 +178,25 @@ def test_a_window_run_keeps_chunks_per_run(monkeypatch: pytest.MonkeyPatch) -> N
     for key, stats in report.kinds.items():
         units = 3 if GENERATORS[key].scope is Scope.DOCUMENT else 3 * PASSAGES
         assert (stats.units_available, stats.budget) == (units, 3 * PAIRS), key
+
+
+def test_a_scoped_budget_is_held_to_the_article_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three articles, ten asked of each: every kind gets at most its even
+    share of the thirty."""
+    documents = _documents(3)
+
+    report = _build(
+        monkeypatch,
+        documents,
+        settings={"max_questions_per_article": 10, "questions_per_1000_chars": 0},
+        doc_ids=frozenset(doc.doc_id for doc in documents),
+    )
+
+    share = -(-30 // len(GENERATORS))
+    for key, stats in report.kinds.items():
+        uncapped = 3 * _per_unit(key)
+        assert stats.budget == min(uncapped, share), key
+    assert report.plan["articles"] == 3
+    assert report.plan["article_cap"] == 10

@@ -478,3 +478,29 @@ def test_extra_passages_and_the_control_share_together(
     # Eight multihop questions are asked: two trick questions fit under 25%.
     assert _active() == {"multihop_synthesis": 8, "unanswerable_property": 2}
     assert filtered.control_share == 6
+
+
+@pytest.mark.needs_db
+def test_the_top_up_keeps_to_the_article_cap(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The top-up writes more of a short kind only where an article has room."""
+    _Build(monkeypatch)
+
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=KINDS,
+        settings=_settings(max_questions_per_article=3),
+        screen=True,
+    )
+
+    with session_scope() as session:
+        docs = session.execute(
+            select(QaPair.doc_id).where(QaPair.space == SPACE)
+        ).scalars()
+        per_doc = Counter(docs)
+    # Four articles, three questions each at most, top-ups included: the
+    # build writes 8, the top-up only the 4 left of the run's 12.
+    assert per_doc and max(per_doc.values()) <= 3
+    assert sum(per_doc.values()) <= 12
+    assert report.kinds["qa"].topped_up <= 4
