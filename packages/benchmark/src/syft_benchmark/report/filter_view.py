@@ -196,6 +196,7 @@ _WEB_REASONS = frozenset(
         StatusReason.WEB_ANSWERABLE.value,
         StatusReason.PUBLIC_KNOWLEDGE.value,
         StatusReason.PREMISE_CONFIRMED.value,
+        StatusReason.WEB_DISAGREES.value,
     }
 )
 
@@ -265,6 +266,16 @@ def _web(record: Any) -> dict[str, Any] | None:
         "search_unused": bool(record.get("web_search_unused")),
         "error": str(record["error"]) if record.get("error") else None,
         "checked_at": record.get("checked_at"),
+        # Another value for the asked fact, with sources: kept for review by
+        # hand, or the reason it was rejected.
+        "contradicts_web": bool(record.get("disagrees")),
+        "contradiction": str(record.get("disagreement") or "") or None,
+        # A panel of web check models: who was asked, and each one's verdict.
+        "panel": [str(m) for m in record.get("panel") or []] or None,
+        "panel_verdicts": [
+            dict(v) for v in record.get("panel_verdicts") or [] if isinstance(v, dict)
+        ]
+        or None,
     }
 
 

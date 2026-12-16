@@ -172,3 +172,172 @@ def test_a_kind_that_writes_nothing_gives_up(
     )
     assert len(read) == 3
     assert any("in a row wrote nothing" in note for note in report.notes)
+
+
+# --- the per-article cap ------------------------------------------------------
+
+
+def _asked_per_doc(read: list[str], docs: int) -> list[int]:
+    """Units read per document, from the writer prompts."""
+    return [sum(f"Doc {d}" in unit for unit in read) for d in range(docs)]
+
+
+@pytest.mark.needs_db
+def test_few_articles_write_fewer_questions(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two articles, a budget of 100 per kind: the per-article cap sizes the run."""
+    read = _stub_generation(monkeypatch, _documents(2, 10), per_unit=2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(chunks_per_run=50, max_questions_per_article=6),
+    )
+    # Six asked of each article: three passages of two questions.
+    assert _asked_per_doc(read, 2) == [3, 3]
+    assert report.by_generator == {"qa": 12}
+    assert report.kinds["qa"].budget == 12
+    # The articles are short: each gets the cap's floor, held to the cap.
+    assert report.plan == {
+        "articles": 2,
+        "article_cap": 6,
+        "article_cap_per_1000_chars": 4.0,
+        "article_cap_min": 8,
+        "article_caps_total": 12,
+        "kind_budget_before_cap": 100,
+        "kind_budget": 12,
+        "planned": 12,
+    }
+
+
+@pytest.mark.needs_db
+def test_the_cap_holds_across_kinds(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passage and article kinds share one article's cap; each kind's budget
+    is its even share of the run's."""
+    read = _stub_generation(monkeypatch, _documents(2, 10), per_unit=2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa", "tiered_explanation"),
+        settings=_settings(chunks_per_run=50, max_questions_per_article=5),
+    )
+    # 2 articles x 5 = 10 asked, at most 5 per kind.
+    assert {k: s.budget for k, s in report.kinds.items()} == {
+        "qa": 5,
+        "tiered_explanation": 5,
+    }
+    asked = [
+        2 * sum(f"Doc {d}" in u and "Generate 1." not in u for u in read)
+        + sum(f"Doc {d}" in u and "Generate 1." in u for u in read)
+        for d in range(2)
+    ]
+    assert all(n <= 5 for n in asked)
+    assert report.pairs_made <= 10
+
+
+@pytest.mark.needs_db
+def test_a_kind_stops_on_the_article_cap(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five asked per article fits two units of two: the budget of ten is
+    not reached, and the kind says why."""
+    read = _stub_generation(monkeypatch, _documents(2, 10), per_unit=2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(chunks_per_run=50, max_questions_per_article=5),
+    )
+    assert _asked_per_doc(read, 2) == [2, 2]
+    assert report.by_generator == {"qa": 8}
+    assert report.kinds["qa"].budget == 10
+    assert report.kinds["qa"].stopped == pipeline.ARTICLE_CAP
+
+
+def _article(chars: int) -> Document:
+    text = "x" * chars
+    chunk = Chunk(
+        chunk_id="a_0",
+        doc_id="a",
+        chunk_index=0,
+        text=text,
+        file_name="a.md",
+        headings="",
+    )
+    return Document(
+        doc_id="a", title="A", url="", source="", file_name="a.md", chunks=[chunk]
+    )
+
+
+@pytest.mark.parametrize(
+    ("chars", "cap"),
+    [
+        (500, 8),  # a short article gets the floor
+        (2_000, 8),
+        (2_001, 9),  # rounded up
+        (5_000, 20),
+        (10_000, 40),
+        (30_000, 40),  # a long one is held to the maximum
+    ],
+)
+def test_an_article_cap_grows_with_its_length(chars: int, cap: int) -> None:
+    assert pipeline.article_cap(_article(chars), Settings()) == cap
+
+
+def test_an_article_cap_without_a_rate_or_a_maximum() -> None:
+    article = _article(30_000)
+    flat = Settings(questions_per_1000_chars=0, max_questions_per_article=15)
+    assert pipeline.article_cap(article, flat) == 15
+    assert pipeline.article_cap(article, Settings(max_questions_per_article=0)) is None
+    # A floor above the maximum gives way to it.
+    low = Settings(max_questions_per_article=5, min_questions_per_article=8)
+    assert pipeline.article_cap(_article(100), low) == 5
+
+
+def test_the_plan_sums_the_article_caps() -> None:
+    caps = {"qa": 100, "mcq": 100}
+    plan = pipeline.plan_budget(caps, {"a": 8, "b": 40, "c": 21}, Settings())
+    assert caps == {"qa": 35, "mcq": 35}
+    assert plan["article_caps_total"] == 69
+    assert plan["planned"] == 70
+
+
+@pytest.mark.needs_db
+def test_a_long_article_is_asked_for_more(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 3000-character article gets 12, a short one the floor of 4."""
+    docs = _documents(2, 10)
+    long_chunks = [
+        dataclasses.replace(chunk, text=f"Passage {chunk.chunk_index}. " + "y" * 289)
+        for chunk in docs[0].chunks
+    ]
+    docs[0] = dataclasses.replace(docs[0], chunks=long_chunks)
+    read = _stub_generation(monkeypatch, docs, per_unit=2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(
+            chunks_per_run=50,
+            max_questions_per_article=40,
+            min_questions_per_article=4,
+        ),
+    )
+    assert _asked_per_doc(read, 2) == [6, 2]
+    assert report.by_generator == {"qa": 16}
+    assert report.plan["article_caps_total"] == 16
+
+
+@pytest.mark.needs_db
+def test_no_cap_keeps_the_kind_budget(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = _stub_generation(monkeypatch, _documents(2, 10), per_unit=2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(chunks_per_run=8, max_questions_per_article=0),
+    )
+    assert len(read) == 8
+    assert report.by_generator == {"qa": 16}
+    assert report.plan["kind_budget"] == report.plan["kind_budget_before_cap"] == 16

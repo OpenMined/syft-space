@@ -619,6 +619,27 @@ class WriterCall(Base):
     )
 
 
+class MaterialTypeCache(Base):
+    """An article's material type as a model named it, by the article's text.
+
+    Keyed by the text fingerprint (``sources.chroma.text_fingerprint``), so a
+    re-run, another cohort or another target holding the same article pays
+    nothing. ``version`` is the classifier prompt's: a row of another version
+    is named again and overwritten.
+    """
+
+    __tablename__ = "material_types"
+
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[str] = mapped_column(String(16), nullable=False)
+    material_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class InstallationSettings(Base):
     """The installation's own settings — the bottom of the three layers.
 

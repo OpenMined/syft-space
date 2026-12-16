@@ -184,3 +184,21 @@ def _fresh_step_downs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tuning, "_NO_TEMPERATURE", set())
     monkeypatch.setattr(web_search, "_STEPPED_DOWN", {})
     exa.reset_refused()
+
+
+@pytest.fixture(autouse=True)
+def _no_material_type_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The material type call fails unless a test stubs it itself.
+
+    Every build names its articles' types first (``generation/material.py``)
+    in a call of its own. Builds in tests stub the writer, not this call, and
+    an unstubbed one would reach a model; failed, the type stays unknown and
+    the build goes on as before.
+    """
+    from syft_benchmark.generation import material
+    from syft_benchmark.llm import LLMError
+
+    def refused(*_args: Any, **_kwargs: Any) -> tuple[str, dict[str, Any]]:
+        raise LLMError("the material type call is not stubbed in this test")
+
+    monkeypatch.setattr(material, "chat", refused)

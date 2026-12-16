@@ -24,7 +24,14 @@ from sqlalchemy.orm import Session
 from syft_benchmark.config import EvalBlock, Settings, Verdict
 from syft_benchmark.db import QaPair, Result, Run, session_scope
 from syft_benchmark.llm.roles import judge_seat
-from syft_benchmark.runs.judge import Gradable, grade_item, is_error, judge_trail
+from syft_benchmark.runs.judge import (
+    Gradable,
+    Grade,
+    control_extra,
+    grade_item,
+    is_error,
+    judge_trail,
+)
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE, citations_of
 from syft_benchmark.runs.refusal import detect_abstain
 from syft_benchmark.runs.regrade import (
@@ -213,13 +220,9 @@ def _unit_costs(session: Session, judges: set[str]) -> dict[str, float]:
     return {judge: float(avg) for judge, avg in rows if avg is not None}
 
 
-def _extra(extra: Any, behavior: str) -> dict[str, Any]:
+def _extra(extra: Any, grade: Grade) -> dict[str, Any]:
     """The answer's extra with the new verdict's control outcome."""
-    out = answer_extra(extra)
-    out.pop("behavior", None)
-    if behavior:
-        out["behavior"] = behavior
-    return out
+    return control_extra(answer_extra(extra), grade)
 
 
 def apply(
@@ -271,7 +274,7 @@ def apply(
                     run_id=verdict_runs.run_id_for(session, candidate.run_row),
                     verdict=grade.verdict.value,
                     reasoning=grade.reasoning,
-                    extra=_extra(old["extra"], grade.behavior),
+                    extra=_extra(old["extra"], grade),
                     audit=audit,
                     judge_model=candidate.judge,
                     judge_served_by=grade.served_by,

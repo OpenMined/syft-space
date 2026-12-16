@@ -719,6 +719,10 @@ export type BenchmarkInstrumentLayer = BenchmarkLayer & {
   filter_model?: string | null
   /** Who settles a question returned by hand: the web check, or the user. */
   manual_status_priority?: 'filter' | 'manual'
+  /** More web check models, asked after `filter_model`; never a tested model. */
+  web_check_panel?: string[]
+  /** A question a web check model contradicts with sources: flagged or removed. */
+  web_check_disagreement?: 'flag' | 'reject'
   /** Model calls in flight at once, 1..64. */
   concurrency?: number
   /** 0..2, or "default" for the model's own; null inherits. */
@@ -1130,6 +1134,8 @@ export interface BenchmarkResult {
   /** Asked to search the web and cited nothing. */
   web_search_unused?: boolean | null
   behavior?: BenchmarkBehavior | null
+  /** A false-premise answer states the right fact; null elsewhere. */
+  names_fact?: boolean | null
   /** Only with `prompts`: the Exa API engine's queries and found pages; null — another engine. */
   web_search_queries?: BenchmarkSearchQuery[] | null
 }
@@ -1411,6 +1417,11 @@ export interface BenchmarkWebCheck {
   error: string | null
   /** The Exa API engine's queries and found pages; null — another engine. */
   queries?: BenchmarkSearchQuery[] | null
+  /** A web check model gave another value for the fact asked, with sources. */
+  contradicts_web?: boolean
+  contradiction?: string | null
+  /** Every web check model, in the order asked; null — one model. */
+  panel?: string[] | null
 }
 
 /** One filter decision a job made, on a question it wrote or an earlier one. */
@@ -1547,6 +1558,8 @@ export interface BenchmarkArmDetail {
   search_over_cap?: boolean | null
   /** The counted fine outcome; null under an override. */
   behavior?: BenchmarkBehavior | null
+  /** A false-premise answer states the right fact; null elsewhere and under an override. */
+  names_fact?: boolean | null
 }
 
 export interface BenchmarkQuestionJudge {

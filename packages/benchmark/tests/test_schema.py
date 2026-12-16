@@ -34,6 +34,7 @@ def test_the_schema_is_measurement_plus_control_plus_configuration() -> None:
         "run_aggregates",
         "writer_calls",
         "combined_members",
+        "material_types",
     }
 
 

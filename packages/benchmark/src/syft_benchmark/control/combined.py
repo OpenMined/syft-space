@@ -264,6 +264,7 @@ def _set_members(session: Session, combined: Job, jobs: Sequence[Job]) -> None:
         MEMBERS: [j.id for j in jobs],
         job_params.SETTINGS_HASH: _shared_hash(jobs),
         job_params.WEB_CHECK_MODEL: first.get(job_params.WEB_CHECK_MODEL),
+        job_params.WEB_CHECK_PANEL: first.get(job_params.WEB_CHECK_PANEL),
         job_params.WEB_CHECK_JUDGE: first.get(job_params.WEB_CHECK_JUDGE),
     }
     session.flush()

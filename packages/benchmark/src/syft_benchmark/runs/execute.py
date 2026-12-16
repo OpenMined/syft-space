@@ -64,6 +64,7 @@ from syft_benchmark.runs.judge import (
     VerdictCounts,
     answer_citations,
     check_grounded,
+    control_extra,
     grade_item,
     holds,
     is_error,
@@ -918,9 +919,7 @@ async def _judge_one(pair: QaPair, asked: Asked, seat_key: str, ctx: _Pass) -> N
         entry.deferred += 1
         return
 
-    extra: dict[str, Any] = {}
-    if verdict.behavior:
-        extra["behavior"] = verdict.behavior
+    extra: dict[str, Any] = control_extra({}, verdict)
 
     item = Gradable.of(pair)
     if ctx.block is EvalBlock.DENIAL_LOOP and not item.control and holds(item, verdict):

@@ -8,6 +8,12 @@ question its search answers, as ``public_knowledge``; a false premise its
 search confirms, as ``premise_confirmed``. An answer that cites only reprints
 of the publisher (``web_check_mirror_domains``) rejects nothing. A failed call
 never decides a pair: it stays pending with a note.
+
+A panel (``web_check_panel``) asks more models after ``filter_model``, one at a
+time, each with its own search; the first that answers decides, and the rest
+are not asked. An answer that gives another value for the asked fact and names
+its sources makes the question "contradicts the web"
+(``web_check_disagreement``: flagged for review by hand, or rejected).
 The rules: docs/02-generation.md.
 """
 
@@ -15,7 +21,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -27,11 +33,13 @@ from syft_benchmark.config import (
     ManualStatusPriority,
     Settings,
     Verdict,
+    WebDisagreement,
 )
 from syft_benchmark.db import QaPair
 from syft_benchmark.generation.language import detect_language
 from syft_benchmark.llm import LLMError, LLMFatalError, Provider, chat, cost, roles
 from syft_benchmark.llm.exa import EXA_API
+from syft_benchmark.llm.roles import panel_models
 from syft_benchmark.llm.web_search import search_unused, supports_web_search
 from syft_benchmark.runs.judge import (
     Grade,
@@ -42,6 +50,10 @@ from syft_benchmark.runs.judge import (
 )
 
 WEB_ANSWERABLE = "web_answerable"
+# The note on a question a web check model contradicts with sources.
+WEB_DISAGREES = "contradicts the web"
+# The note on one kept and flagged for review by hand.
+FLAGGED_NOTE = "contradicts the web: check by hand"
 
 WEB_CHECK_SYSTEM = """\
 Answer the question. Search the web and use your own knowledge.
@@ -114,6 +126,23 @@ FULL_KEYS = (
 )
 
 
+# What ``panel_verdicts`` keeps of each model's check.
+_PANEL_KEYS = (
+    "model",
+    "verdict",
+    "behavior",
+    "reasoning",
+    "cited_domains",
+    "mirror_only",
+    "disagrees",
+    "disagreement",
+    "cost_usd",
+    "judge_cost_usd",
+    "exa_cost_usd",
+    "error",
+)
+
+
 def lean(record: dict[str, Any]) -> dict[str, Any]:
     """The record ``meta.web_check`` keeps: no prompts, the answer cut."""
     out = {k: v for k, v in record.items() if k not in FULL_KEYS}
@@ -135,6 +164,9 @@ class WebVerdict:
     note: str
     meta: dict[str, Any] = field(default_factory=dict)
     fatal: bool = False
+    # A kept pair a model contradicts with sources (``web_check_disagreement``
+    # "flag"): marked for review by hand.
+    disagrees: bool = False
 
 
 @dataclass(slots=True)
@@ -149,6 +181,10 @@ class WebCheckSummary:
     rechecked: int = 0
     # The model could not search: it answered from its own training.
     own_training_only: bool = False
+    # Kept but flagged "contradicts the web".
+    flagged: int = 0
+    # USD per web check model: its answers, their grading and its searches.
+    cost_by_model: dict[str, float] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
     def line(self) -> str:
@@ -158,6 +194,8 @@ class WebCheckSummary:
         )
         if self.rechecked:
             line += f" ({self.rechecked} of them already in the set)"
+        if self.flagged:
+            line += f", {self.flagged} flagged as contradicting the web"
         if self.own_training_only:
             line += " (no web search: own training only)"
         return line
@@ -223,18 +261,29 @@ def recheck_due(row: QaPair, conf: Settings, now: datetime | None = None) -> boo
     return (now or datetime.now(UTC)) - checked >= timedelta(days=days)
 
 
-def web_checked(row: QaPair, model: str) -> bool:
-    """Whether this pair passed, or is exempt from, the web check by ``model``.
+def checked_by(record: dict[str, Any]) -> list[str]:
+    """The models a web check record speaks for: its panel, else its model."""
+    panel = record.get("panel")
+    if isinstance(panel, list) and panel:
+        return [str(m) for m in panel]
+    return [str(record["model"])] if record.get("model") else []
 
-    A control question is exempt. Any other needs a graded verdict from this
-    very model: a check by another model, a failed one or none does not count.
+
+def web_checked(row: QaPair, models: str | Sequence[str]) -> bool:
+    """Whether this pair passed, or is exempt from, the web check by ``models``
+    (one model or the panel, ``panel_models``).
+
+    A control question is exempt. Any other needs a graded verdict from these
+    very models: a check by others, a failed one or none does not count.
     """
     if exclusion(row) == CONTROL_NOTE:
         return True
+    wanted = [models] if isinstance(models, str) else list(models)
     record = (row.meta or {}).get("web_check") or {}
     return (
-        bool(model)
-        and record.get("model") == model
+        bool(wanted)
+        and all(wanted)
+        and set(wanted) <= set(checked_by(record))
         and bool(record.get("verdict"))
         and not record.get("error")
     )
@@ -256,15 +305,15 @@ def passed_filter(row: QaPair, conf: Settings) -> bool:
     True for a control question (exempt from the web check; its own gate is
     its status), for a hand-set pair when ``manual_status_priority`` is
     "manual", and for a pair whose web check by the current ``filter_model``
-    was graded and the model did not answer it correctly. False otherwise,
-    and always with no ``filter_model``. Status is not looked at here.
+    was graded and the model did not answer it correctly (with a panel: by
+    every model of ``panel_models``). False otherwise, and always with no
+    ``filter_model``. Status is not looked at here.
     """
     if exclusion(row) == CONTROL_NOTE:
         return True
     if manual_wins(conf) and manual_override(row):
         return True
-    model = conf.filter_model or ""
-    if not web_checked(row, model):
+    if not web_checked(row, panel_models(conf)):
         return False
     verdict = ((row.meta or {}).get("web_check") or {}).get("verdict")
     return verdict != Verdict.CORRECT.value
@@ -281,7 +330,9 @@ def _graded(
 
     An explanation is checked against its key facts only: a web answer brings
     in facts the article lacks, and only "correct" matters here. A control
-    question gets the behaviour judge, told the answer's citations.
+    question gets the behaviour judge, told the answer's citations. Any other
+    judge is also asked whether the answer contradicts the right answer with
+    a sourced value (``Grade.disagrees``), told the citations too.
     """
     meta = row.meta or {}
     if checks_control(row):
@@ -301,6 +352,7 @@ def _graded(
         hop_facts=[str(f) for f in meta.get("hop_facts") or []],
         settings=conf,
         judge=judge,
+        sources=[c["url"] for c in citations or []],
     )
 
 
@@ -453,6 +505,9 @@ def check_pair(
     record["reasoning"] = verdict.reasoning
     if verdict.behavior:
         record["behavior"] = verdict.behavior
+    if verdict.disagrees and verdict.verdict is not Verdict.CORRECT:
+        record["disagrees"] = True
+        record["disagreement"] = verdict.reasoning
     if verdict.failed or verdict.verdict is Verdict.PENDING:
         return WebVerdict(
             None,
@@ -468,11 +523,19 @@ def check_pair(
         answerable, note = True, PREMISE_CONFIRMED
     else:
         answerable, note = verdict.verdict is Verdict.CORRECT, WEB_ANSWERABLE
-    if answerable and mirror_only(citations, conf.web_check_mirror_domains):
+    mirrors = conf.web_check_mirror_domains
+    if answerable and mirror_only(citations, mirrors):
         answerable = False
         record["mirror_only"] = True
         record["note"] = MIRROR_NOTE
-    return WebVerdict(answerable, note if answerable else "", {"web_check": record})
+    if answerable or not record.get("disagrees") or mirror_only(citations, mirrors):
+        record.pop("disagrees", None)
+        record.pop("disagreement", None)
+        return WebVerdict(answerable, note if answerable else "", {"web_check": record})
+    # Another value for the asked fact, with sources: the article may be wrong.
+    if conf.web_check_disagreement == WebDisagreement.REJECT:
+        return WebVerdict(True, WEB_DISAGREES, {"web_check": record})
+    return WebVerdict(False, "", {"web_check": record}, disagrees=True)
 
 
 def skips_manual(row: QaPair, conf: Settings) -> bool:
@@ -480,11 +543,62 @@ def skips_manual(row: QaPair, conf: Settings) -> bool:
     return manual_wins(conf) and manual_override(row)
 
 
+def spent_usd(record: dict[str, Any]) -> float:
+    """What one model's check cost: its answer (its Exa searches included)
+    and its grading."""
+    keys = ("cost_usd", "judge_cost_usd")
+    return sum(
+        float(v)
+        for k in keys
+        if isinstance(v := record.get(k), int | float) and not isinstance(v, bool)
+    )
+
+
+def panel_verdict(verdicts: Sequence[WebVerdict], models: Sequence[str]) -> WebVerdict:
+    """The panel's word on one pair from its models' verdicts, in the order
+    asked: the first that rejects; else a failed check (the pair stays
+    pending); else the first that contradicts the web, or the first model's.
+
+    The record shown is that model's, with the panel (``panel``) and every
+    model's verdict in short (``panel_verdicts``).
+    """
+    chosen = (
+        next((v for v in verdicts if v.answerable), None)
+        or next((v for v in verdicts if v.answerable is None), None)
+        or next((v for v in verdicts if v.disagrees), None)
+        or verdicts[0]
+    )
+    each = []
+    for v in verdicts:
+        record = v.meta.get("web_check") or {}
+        short = {k: record[k] for k in _PANEL_KEYS if record.get(k) is not None}
+        if v.answerable is not None:
+            short["rejects"] = v.answerable
+        each.append(short)
+    record = {
+        **(chosen.meta.get("web_check") or {}),
+        "panel": list(models),
+        "panel_verdicts": each,
+    }
+    return replace(chosen, meta={**chosen.meta, "web_check": record})
+
+
+@dataclass(frozen=True, slots=True)
+class _Member:
+    """One web check model, with its search resolved."""
+
+    provider: Provider
+    searching: bool
+    engine: str
+
+
 class WebChecker:
     """The web check for one pass, callable from many threads.
 
-    Resolves the model, its judge and its search once. ``check`` gives None
-    once the check has stopped: on a provider refusal, or after
+    Resolves the panel (``panel_models``), its judge and each model's search
+    once. A pair is put to the models one after another, and the first that
+    rejects it ends its check (``panel_verdict``). ``check`` gives None once
+    the check has stopped: on a provider refusal, or after
     ``max_consecutive_failures`` failed checks in a row. Counts go to
     ``summary``.
     """
@@ -492,42 +606,76 @@ class WebChecker:
     def __init__(self, conf: Settings) -> None:
         self.conf = conf
         self.summary = WebCheckSummary()
-        self.provider = roles.filter_provider(conf)
+        base = roles.filter_provider(conf)
         self.judge = roles.filter_judge_provider(conf)
-        self.searching, self.engine = (
-            search_for(conf, self.provider) if self.provider else (False, "")
-        )
+        self.members: list[_Member] = []
+        if base is not None:
+            for model in panel_models(conf):
+                provider = replace(base, model=model)
+                self.members.append(_Member(provider, *search_for(conf, provider)))
+        self.models = [m.provider.model for m in self.members]
         self.stopped = ""
         self._streak = 0
-        self._warned = False
+        self._warned: set[str] = set()
         self._lock = threading.Lock()
 
-    def _warn_once(self) -> None:
-        if self.searching or self._warned or self.provider is None:
+    @property
+    def provider(self) -> Provider | None:
+        """The first web check model (``filter_model``); None — no web check."""
+        return self.members[0].provider if self.members else None
+
+    def _warn_once(self, member: _Member) -> None:
+        model = member.provider.model
+        if member.searching or model in self._warned:
             return
-        self._warned = True
+        self._warned.add(model)
         self.summary.own_training_only = True
         note = (
-            f"web check: {self.provider.model} cannot search the web here, "
+            f"web check: {model} cannot search the web here, "
             f"so it answered from its own training"
         )
         logger.warning(note)
         self.summary.notes.append(note)
 
-    def check(self, row: QaPair) -> WebVerdict | None:
-        """Check one pair; None — not checked, the check has stopped."""
-        if self.stopped or self.provider is None:
-            return None
-        with self._lock:
-            self._warn_once()
+    def _ask(self, row: QaPair, member: _Member) -> WebVerdict:
         verdict = check_pair(
             row,
-            self.provider,
+            member.provider,
             self.judge,
             self.conf,
-            searching=self.searching,
-            engine=self.engine,
+            searching=member.searching,
+            engine=member.engine,
         )
+        usd = spent_usd(verdict.meta.get("web_check") or {})
+        if usd:
+            cost.charge_web_check_model(member.provider.model, usd)
+            with self._lock:
+                by_model = self.summary.cost_by_model
+                by_model[member.provider.model] = round(
+                    by_model.get(member.provider.model, 0.0) + usd, 6
+                )
+        return verdict
+
+    def _verdict(self, row: QaPair) -> WebVerdict:
+        """The first model's verdict alone; with a panel, the panel's."""
+        if len(self.members) == 1:
+            return self._ask(row, self.members[0])
+        verdicts: list[WebVerdict] = []
+        for member in self.members:
+            verdict = self._ask(row, member)
+            verdicts.append(verdict)
+            if verdict.answerable or verdict.fatal:
+                break
+        return panel_verdict(verdicts, self.models)
+
+    def check(self, row: QaPair) -> WebVerdict | None:
+        """Check one pair; None — not checked, the check has stopped."""
+        if self.stopped or not self.members:
+            return None
+        with self._lock:
+            for member in self.members:
+                self._warn_once(member)
+        verdict = self._verdict(row)
         give_up = self.conf.max_consecutive_failures
         with self._lock:
             self.summary.checked += 1
@@ -549,4 +697,6 @@ class WebChecker:
                     self.summary.removed += 1
                 else:
                     self.summary.kept += 1
+                    if verdict.disagrees:
+                        self.summary.flagged += 1
         return verdict

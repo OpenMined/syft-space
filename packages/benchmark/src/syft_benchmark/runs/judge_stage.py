@@ -34,6 +34,7 @@ from syft_benchmark.runs.judge import (
     Gradable,
     Grade,
     VerdictCounts,
+    control_extra,
     grade_item,
     is_error,
     is_technical,
@@ -271,11 +272,7 @@ def judge_pending(
 
 def _with_behavior(extra: Any, verdict: Grade) -> dict[str, Any]:
     """The answer's extra, with this verdict's control outcome."""
-    out = answer_extra(extra)
-    out.pop("behavior", None)
-    if verdict.behavior:
-        out["behavior"] = verdict.behavior
-    return out
+    return control_extra(answer_extra(extra), verdict)
 
 
 def override_verdict(

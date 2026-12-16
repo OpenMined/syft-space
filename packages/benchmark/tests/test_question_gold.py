@@ -122,6 +122,20 @@ def test_a_masked_sentence_is_found_verbatim(
     assert answer in passage and passage in FIRST
 
 
+def test_a_fill_in_is_found_without_what_the_writer_added_in_brackets() -> None:
+    (item,) = _gold(
+        "numeric_masking",
+        "Fill in the blank: Mayor Ana Ruiz [of Harbourton] said the work would "
+        "cost ______.",
+        "$4.2 million",
+    )["evidence"]
+
+    assert item["match"] == gold.EXACT
+    assert item["target"] == "Mayor Ana Ruiz said the work would cost $4.2 million."
+    (passage,) = _passages(item)
+    assert passage in FIRST
+
+
 def test_a_reworded_free_answer_is_found_by_its_words() -> None:
     (item,) = _gold(
         "qa",

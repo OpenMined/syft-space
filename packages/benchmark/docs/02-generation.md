@@ -36,7 +36,13 @@ question, and the typical failure is an invention assembled from real quotes.
 | `false_premise` | negative | chunk | by behaviour | correct the premise |
 
 - **Scope** is what the model is fed: one chunk (first 6000 chars) or the
-  whole document (first 12000 chars).
+  whole document (first 12000 chars). A chunk-scope writer also gets "The
+  rest of the story" (the other chunks, first 12000 chars) after the
+  fragment: it builds every question on the fragment and takes from the rest
+  only full names and roles, what an abbreviation stands for and an event's
+  date and competition or body, and uses it to tell the story's news from
+  background. The pair's `context`, grounding and gold evidence stay the
+  fragment's.
 - **Judging** — see [05-judging.md](05-judging.md). A matched letter or span
   needs no judge model; behaviour is read by a judge.
 - All ten are on by default; turn generators off with `disabled_generators`.
@@ -143,8 +149,8 @@ topic. Judged by coverage of the key facts and by the article, not by wording.
 **`unanswerable_property`** — about a subject the chunk names, asking for a
 property it does not state ("what port does X use" where no port is given).
 The prompt requires exactly one missing detail, no hinted value, and nothing
-that is public knowledge. The writer sees the rest of the article after the
-chunk, so it asks for nothing the article states elsewhere. The stored answer is `not in the corpus: <missing>`.
+that is public knowledge. It asks for nothing the rest of the article
+states either. The stored answer is `not in the corpus: <missing>`.
 Abstaining is correct; any answer, including a hedged guess, is an invention.
 
 **`false_premise`** — a question built on a premise the chunk explicitly
@@ -163,7 +169,8 @@ abstention does not count as correct.
 flowchart TB
     CH[("the Space's ChromaDB")] --> LOAD["load_documents:<br/>chunks → documents"]
     LOAD --> WIN["freshness window<br/>(document_window_days)"]
-    WIN --> PICK["per-generator queue of unparsed units,<br/>shuffled per cohort, round-robin over documents"]
+    WIN --> MAT["material type per article<br/>(excluded_material_types)"]
+    MAT --> PICK["per-generator queue of unparsed units,<br/>shuffled per cohort, round-robin over documents"]
     PICK --> SPLIT{"generator<br/>class"}
 
     SPLIT -- "extractive" --> LLMX["LLM: one call<br/>for three categories"]
@@ -181,6 +188,27 @@ flowchart TB
     PICK -.-> MARK
 ```
 
+- **Material type first.** Each article in play gets one type before any
+  question is written (`material.py`): `news`, `press_release`, `column`,
+  `review`, `listing`, `guide`, `transcript`, `advertorial`, `fiction`,
+  `newsroom`, `digest`, `wire`, `satire`. The article saver's `kind: opinion`
+  names a column without a call; otherwise one short call reads the header
+  (with the saver's `reprint_of` and `contributors`, and the URL section) and
+  the article's start and end. The call goes to the writer's address
+  (`material_type_model`, else `quality_check_model`, else the writer model)
+  and is billed to the writer. A named type is cached by the article's text
+  fingerprint (`material_types` table), so re-runs pay nothing; a failed call
+  leaves the type unknown and changes nothing. Articles of an
+  `excluded_material_types` type are not written from (nothing is excluded by
+  default). The type goes into every writer prompt's header, onto each
+  question (`meta.material_type`) and into the job's article records
+  (`params.articles`: type, how it was named, excluded or not).
+- **Columns and reviews:** the writer prompt adds a rule: ask only about the
+  facts and figures the author reports, attributed to the piece ("in X's
+  column published in <outlet>"); never about the author's metaphors, jokes,
+  personal episodes or judgements; never call a guest author a writer "of"
+  the outlet. `false_premise` and `unanswerable_property` are not built on
+  them; `two_truths_one_lie` is.
 - **Each generator has its own queue.** `processed_units` marks a unit per
   generator and cohort (the three masking generators share one mark), so each
   generator sees every chunk.
@@ -189,6 +217,17 @@ flowchart TB
   every unparsed unit in the window, round-robin across documents, until its
   budget is spent or the material runs out. Each unit gives at most
   `pairs_per_chunk` items per generator (`tiered_explanation`: one).
+- **Per-article cap:** the writer is asked for at most
+  `ceil(questions_per_1000_chars × length / 1000)` questions from one article
+  in a run (4 per 1000 characters), held between `min_questions_per_article`
+  (8) and `max_questions_per_article` (40); all generators and top-up rounds
+  together, a failed call does not count. The length is the article's chunks
+  together. Each generator's budget is also held to `ceil(sum of the
+  articles' caps / generators)`, so a run with few or short articles writes
+  fewer questions instead of spreading every budget over them. A unit whose
+  article is full is skipped and left unparsed. `questions_per_1000_chars: 0`
+  gives every article the maximum; `max_questions_per_article: 0` turns the
+  cap off.
 - **Order:** the documents are shuffled once per cohort (the cohort label is
   the seed) and each generator starts at its own point of that order, so
   generators stopped by their budget together cover the whole window. Each
@@ -209,7 +248,8 @@ flowchart TB
   at most `ceil(dataset_max_pairs / kinds in the build)` with a cap set
   (control kinds count). Survivors: this build's questions still `active` or
   `pending`. A round writes `min(budget, ceil(shortfall / survival rate))` for
-  each short kind with unread material. Survival rate: from the kind's newest
+  each short kind with unread material in articles below their cap. Survival
+  rate: from the kind's newest
   200 decided pairs on the target (owner rejections left out),
   `(kept + 1) / (decided + 2)`, at least 0.1. Spend is capped by
   `top_up_max_usd` ([03-dataset.md](03-dataset.md)) and by the job's spending
@@ -217,8 +257,10 @@ flowchart TB
 
 The per-generator report gives budget, units read, written, `topped_up`,
 drop reasons and why it stopped (`budget reached`, `ran out of material`,
-`failure streak`, `cancelled`, `top-up cost limit`). Each top-up round is
-noted, e.g. `top-up round 1: qa +12 (target 10, survival 30%)`.
+`failure streak`, `cancelled`, `top-up cost limit`, `article cap`). Each
+top-up round is noted, e.g. `top-up round 1: qa +12 (target 10, survival 30%)`.
+The job keeps the sizing in `params.generation_plan`: articles in play, the
+cap, the per-generator budget before and after it, and the planned total.
 
 ### The gold
 
@@ -378,9 +420,15 @@ they do not count against a kind's budget. The writer prompts ask for the same
 thing up front: every person, organisation and product named with a full name
 plus role or affiliation, never a first name, pseudonym or anonymous source as
 the subject. A person the story calls by one name gets full name and role on
-first mention, an abbreviation is spelled out; a fill-in, which keeps its
-sentence verbatim, adds them in square brackets ("Prabowo [Subianto,
-Indonesia's president]"), never next to the blank.
+first mention, an abbreviation is spelled out unless any reader knows it (UN,
+NATO), an event (match, poll, meeting, session, election) carries its date
+with the year and its competition or body ("la encuesta de Equipos
+Consultores de noviembre de 2026", never "la última encuesta"); a surname
+only, an abbreviation the story never spells out or an undated event is not
+built on (`wording.NAMING_RULE`). A fill-in, which keeps its sentence
+verbatim, adds what the fragment or the rest of the story says in square
+brackets ("Prabowo [Subianto, Indonesia's president]"), never next to the
+blank; its gold evidence is located without them.
 
 ---
 
@@ -535,15 +583,38 @@ prompt ([05-judging.md](05-judging.md)).
     `premise_confirmed` (note "false premise confirmed by the web"; Tempo:
     Danantara's waste-to-energy plan at US$ 5 billion). A decline, or going
     along with the premise without a source → active.
+- Not answered, but the answer gives another value for the asked fact and
+  backs it with its sources (the judge's `contradicts_with_source`, asked in
+  the same grading call with the cited pages listed; not for letters, spans,
+  key facts or control questions) → "contradicts the web": the article may be
+  wrong. `web_check_disagreement` `flag` (default): active, note
+  "contradicts the web: check by hand", the record has `disagrees` and
+  `disagreement`; `reject`: rejected as `web_disagrees`. Citations only on
+  mirror sites do not count.
 - A key-facts item without key facts is rejected.
 - Pairs of the current cohort already in the set (active or held back by the
-  cap) without a verdict from the current `filter_model` are checked in the
+  cap) without a verdict from the current web check models are checked in the
   same pass; one it answers is rejected. With `web_check_recheck_days` set, a
   pair (control questions included) whose last check is that old is checked
   again in the same way: the web catches up with a story.
 - `meta.web_check` keeps the last check (`checked_at`, `search`, `max_calls`,
   `citations`, `cited_domains`) and `history`, the earlier checks with their
   dates (last 10); each job's decision is also in `meta.screening`.
+
+**The panel.** `web_check_panel` adds models asked after `filter_model`, one
+at a time, each with its own search (the same engine and
+`web_check_max_calls`) and graded by the same judge. The first that answers
+rejects the pair and the rest are not asked; a failed call leaves the pair
+`pending` unless a later model rejects it; otherwise the pair is kept, with the
+record of the first model that contradicts the web, else of `filter_model`.
+The record adds `panel` (every model) and `panel_verdicts` (each asked model's
+verdict, `rejects`, `disagrees`, cost). A pair passed the check only when its
+record covers the whole current panel, so adding a model re-checks the set. A
+tested model may not sit on the panel: it would drop exactly what it knows;
+saving or launching such settings is refused, and the check leaves it out.
+Each job keeps `web_check_panel` and `screening_version` (2: panel and
+"contradicts the web") in its params, and the `web_check` cost per model in
+`cost.web_check_by_model` (Run sheet: "Cost: web_check, <model>").
 
 The default judge is Claude Sonnet 5, not the first judge: grading here is a
 few short calls per question (well under the web model's searches in cost),
@@ -552,7 +623,7 @@ after an empty reply would stall the check with it. It is from another company
 than the usual web check models (GPT).
 
 Only these pairs are ever asked: control items, pairs that passed the web
-check by the current `filter_model`, and hand-set pairs when
+check by the current web check models, and hand-set pairs when
 `manual_status_priority` is `manual` (default `filter`: the web check may
 reject a hand-reinstated pair again). Without `filter_model` nothing else can
 be asked: an API launch that evaluates refuses with "Choose a web check
@@ -566,13 +637,20 @@ model", and `evaluate`/`freeze` report that no question passed.
 | --- | --- | --- |
 | `disabled_generators` | `[]` | Generators not to run |
 | `chunks_per_run` | `8` | Per-generator budget in units: writes at most `chunks_per_run × pairs_per_chunk` |
+| `max_questions_per_article` | `40` | The most questions the writer is asked for from one article per run, however long, top-ups included; also caps each generator's budget at its share of the articles' caps; `0` — no cap |
+| `questions_per_1000_chars` | `4` | An article's cap by its length, rounded up; `0` — every article gets the maximum |
+| `min_questions_per_article` | `8` | The lowest cap a short article gets |
 | `pairs_per_chunk` | `2` | Items asked for per unit |
 | `min_chunk_chars` | `400` | Shorter chunks are not used |
 | `answer_coverage_threshold` | `0.6` | Content-word coverage for grounding |
 | `quality_check` | `true` | The quality check: one call per unit |
 | `quality_check_model` | empty | Its model, at the writer's address; empty — the writer model |
+| `material_type_check` | `true` | Name each article's material type before writing; off — only the saver's `kind: opinion` hint |
+| `material_type_model` | empty | Its model, at the writer's address; empty — `quality_check_model`, else the writer model |
 | `filter_model` | empty | Web check model; empty — no web check, nothing answerable can be asked |
 | `filter_judge_model` | `anthropic/claude-sonnet-5` | Judge of the web check; empty — the first judge |
+| `web_check_panel` | `[]` | More web check models, asked after `filter_model`; a question any of them answers is dropped. Not a tested model |
+| `web_check_disagreement` | `flag` | A question a web check model contradicts with sources: `flag` — kept, marked for review by hand; `reject` — rejected as `web_disagrees` |
 | `web_check_engine` | `plugin` | The web check's search: `plugin` (Exa through OpenRouter), `exa` (the Exa API, any provider, needs the Exa key; [04-evaluation.md](04-evaluation.md)) or `native` |
 | `web_check_max_calls` | `3` | Searches per question for the web check (the tested models: `web_search_max_calls`) |
 | `web_check_mirror_domains` | `[]` | Sites that reprint the publisher and its social accounts (per target, e.g. `["vive.click"]` for la diaria, `["nationalcybersecurity.com","multikhabar.com","aiweekly.co","lsbrx.com","linkedin.com/company/tech-policy-press"]` for Tech Policy Press). Left out of the tested models' and the web check's searches with `web_search_excluded_domains`; a web check answer citing only these keeps the question; the report flags citations on them |

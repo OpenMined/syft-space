@@ -248,7 +248,14 @@ def _seed(*, answers: bool = True) -> None:
                 }
             },
         )
-        answer("m1", M1, "model_with_context", J1, "correct")
+        answer(
+            "m1",
+            M1,
+            "model_with_context",
+            J1,
+            "correct",
+            extra={"behavior": "corrected", "names_fact": True},
+        )
         answer(
             "mcq1",
             M1,
@@ -468,6 +475,11 @@ def test_the_workbook_holds_every_part_in_order(client: TestClient, clean: Any) 
     assert counted == [(M1, J1, "yes"), (M1, J2, "no")]
     assert judging[2]["Judge prompt (system)"] == "Judge rounds."
     assert judging[0]["Cost (USD)"] == 0.0001
+    assert (judging[0]["Behaviour"], judging[0]["Names the right fact"]) == (
+        "corrected",
+        "yes",
+    )
+    assert judging[4]["Names the right fact"] is None
 
     timing = _sheet(wb, "Timing")
     assert [r["Part"] for r in timing] == ["total", "phase", "phase", "pass", "calls"]

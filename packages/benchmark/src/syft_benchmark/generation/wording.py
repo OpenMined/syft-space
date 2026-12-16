@@ -18,14 +18,40 @@ ANCHOR_RULE = (
     'first-person account as "<Outlet>\'s <Author>" ("WIRED\'s Nena '
     'Farrell"), or "<Outlet>" when the header names no author, never "the '
     'reviewer" or "the author"; never refer to the '
-    "story by its title. Name a person by full name and role the first time, "
-    'even where the story uses one name ("Indonesian President Prabowo '
-    'Subianto", never "Prabowo"); spell out an abbreviation the first time '
-    '("the General Elections Commission (KPU)"). An event the story announces '
+    "story by its title. An event the story announces "
     "for a date after its "
     "publish date had not happened when it was written: ask what was "
     'scheduled or planned ("was scheduled to start", "is planned for"), '
     'never how it went ("was played", "ended").'
+)
+
+# The entity check rejects a question a reader cannot pin down: a surname, an
+# abbreviation, "the match" or "the latest poll" (``entities.py``). Every
+# writer prompt holds it, fill-ins included.
+NAMING_RULE = (
+    "Name a person by full name and role the first time, even where the "
+    'story uses one name ("Indonesian President Prabowo Subianto", "el '
+    'ministro de Economía Gabriel Oddone"; never "Prabowo", "Oddone"); spell '
+    'out an abbreviation ("the General Elections Commission (KPU)") unless '
+    "any reader abroad knows it (UN, NATO, FIFA); name an event (a match, "
+    "tournament, poll or survey, meeting, session, election) with its date, "
+    'year included, and its competition or body ("the Peñarol–Nacional match '
+    'of the Uruguayan Clausura on Nov 30, 2026", "la encuesta de Equipos '
+    'Consultores de noviembre de 2026"; never "el partido", "la última '
+    'encuesta", "the session"). Where the story gives a person only a '
+    "surname, never spells out an abbreviation or leaves an event undated, "
+    "build nothing on it."
+)
+
+# A chunk-scope writer also sees the rest of its article
+# (``generators.user_prompt``); the pair's context stays the fragment.
+WHOLE_STORY_RULE = (
+    'The text under "The rest of the story" is context only: build every '
+    "question, statement, option and answer on the fragment alone. Take from "
+    "the rest of the story what the fragment leaves out of its names: a full "
+    "name and role, what an abbreviation stands for, an event's date and "
+    "competition or body. Use it also to tell the news this story reports "
+    "from the background it recalls."
 )
 
 # Fill-ins copy a sentence verbatim, so a relative time cannot be rewritten.

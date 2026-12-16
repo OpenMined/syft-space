@@ -19,6 +19,7 @@ generator has its own call and prompt.
 from __future__ import annotations
 
 import hashlib
+import math
 import random
 import threading
 import time
@@ -47,6 +48,7 @@ from syft_benchmark.generation import (
     decisions,
     entities,
     gold,
+    material,
     newsroom,
     quality_check,
     recorded,
@@ -127,6 +129,8 @@ OUT_OF_MATERIAL = "ran out of material"
 FAILURE_STREAK = "failure streak"
 CANCELLED = "cancelled"
 COST_LIMIT = "top-up cost limit"
+# Every article left in its queue had its questions (``max_questions_per_article``).
+ARTICLE_CAP = "article cap"
 
 # Drop reasons the pipeline adds to the generators' own.
 DUPLICATE = "duplicate"
@@ -217,6 +221,10 @@ class GenerationReport:
     rotation: RotationReport | None = None
     # Per kind, in the order the kinds were asked for.
     kinds: dict[str, KindStats] = field(default_factory=dict)
+    # The articles in play with their material type (``material.record``).
+    articles: list[dict[str, Any]] = field(default_factory=list)
+    # How the build was sized (``plan_budget``); empty — not sized yet.
+    plan: dict[str, Any] = field(default_factory=dict)
 
     def kind_rows(self) -> list[dict[str, Any]]:
         return [stats.as_dict() for stats in self.kinds.values()]
@@ -352,6 +360,7 @@ def _row(
         **pair.meta,
         "grading": pair.meta.get("grading", generator.grading),
         **article_stamp(doc),
+        **({material.META: doc.material_type} if doc.material_type else {}),
         gold.META: gold.build_gold(
             generator.key,
             pair.question,
@@ -791,7 +800,8 @@ def _extractive_for_chunk(
     searching, engine = web_search_for(conf, "generator", generator.model)
     system = COMBINED_SYSTEM.format(n=conf.pairs_per_chunk)
     passage = writer_passage(doc, chunk)
-    user = user_prompt(doc, chunk, conf.pairs_per_chunk)
+    whole_story = any(GENERATORS[k].whole_story for k in EXTRACTIVE_KEYS if k in keys)
+    user = user_prompt(doc, chunk, conf.pairs_per_chunk, whole_story=whole_story)
     raw = ""
     usage: dict[str, Any] = {}
     try:
@@ -921,6 +931,8 @@ class _Queue:
     streak: int = 0
     done: bool = False
     gave_up: bool = False
+    # Units passed over: their article had its questions.
+    capped: int = 0
 
 
 @dataclass(slots=True)
@@ -982,7 +994,9 @@ def _queues(
     def start(key: str) -> list[Document]:
         """The shuffled documents, rotated to this queue's starting point."""
         at = keys.index(key) * len(shuffled) // max(1, len(keys))
-        return shuffled[at:] + shuffled[:at]
+        rotated = shuffled[at:] + shuffled[:at]
+        # No control kind on a column or a review (material.allows).
+        return [doc for doc in rotated if material.allows(key, doc)]
 
     def picked(
         key: str, processed: set[str], reserved: bool
@@ -1109,8 +1123,66 @@ def _settle_kinds(
             stats.stopped = CANCELLED
         elif limited and left:
             stats.stopped = COST_LIMIT
+        elif queue is not None and queue.capped:
+            stats.stopped = ARTICLE_CAP
         else:
             stats.stopped = OUT_OF_MATERIAL
+
+
+def article_length(doc: Document) -> int:
+    """An article's length in characters: its chunks' text together."""
+    return sum(len(chunk.text) for chunk in doc.chunks)
+
+
+def article_cap(doc: Document, conf: Settings) -> int | None:
+    """The most questions the writer may be asked for from one article in a
+    run; None — no per-article cap.
+
+    ``questions_per_1000_chars`` x the article's length, rounded up and held
+    between ``min_questions_per_article`` and ``max_questions_per_article``:
+    yield per question written barely moves with how many an article gives,
+    so a long article may give more. Without a rate every article gets the
+    maximum.
+    """
+    top = conf.max_questions_per_article
+    if not top:
+        return None
+    rate = conf.questions_per_1000_chars
+    if not rate:
+        return top
+    by_length = math.ceil(rate * article_length(doc) / 1000)
+    return max(min(conf.min_questions_per_article, top), min(top, by_length))
+
+
+def plan_budget(
+    caps: dict[str, int], article_caps: dict[str, int | None], conf: Settings
+) -> dict[str, Any]:
+    """Size the build by its material; ``caps`` is lowered in place.
+
+    With a per-article cap (``article_cap``), a run may ask the writer for at
+    most the articles' caps together, and each kind's budget is held to its
+    even share of them (rounded up): a run with few or short articles writes
+    fewer questions instead of spreading every kind's budget over them. Each
+    cap is kept per article while the build walks (``_Build._room``).
+    Returns what was planned, for the job's params.
+    """
+    before = max(caps.values(), default=0)
+    capped = [cap for cap in article_caps.values() if cap is not None]
+    total = sum(capped) if capped else None
+    if total is not None and caps:
+        share = math.ceil(total / len(caps))
+        for key in caps:
+            caps[key] = min(caps[key], share)
+    return {
+        "articles": len(article_caps),
+        "article_cap": conf.max_questions_per_article,
+        "article_cap_per_1000_chars": conf.questions_per_1000_chars,
+        "article_cap_min": conf.min_questions_per_article,
+        "article_caps_total": total,
+        "kind_budget_before_cap": before,
+        "kind_budget": max(caps.values(), default=0),
+        "planned": sum(caps.values()),
+    }
 
 
 def _checked(screening: Screening, row: QaPair) -> None:
@@ -1141,6 +1213,7 @@ class _Build:
         report: GenerationReport,
         queues: list[_Queue],
         caps: dict[str, int],
+        article_caps: dict[str, int | None] | None = None,
         provider: Provider,
         collection: str,
         cohort: str,
@@ -1195,6 +1268,27 @@ class _Build:
         self.entity_memory = entities.Memory()
         # The stored questions new ones are compared with for repeated facts.
         self.ledger = repeats.Ledger(space.key, cohort, conf)
+        # Questions asked of the writer per article, units in flight included
+        # (``article_cap``); a failed call gives its share back.
+        self.asked: dict[str, int] = {}
+        # Each article's cap (``article_cap``); an article not listed is
+        # capped at ``max_questions_per_article``.
+        self.article_caps = article_caps or {}
+
+    def _room(self, doc_id: str) -> int | None:
+        """Questions the writer may still be asked for from this article;
+        None — no per-article cap."""
+        cap = self.article_caps.get(doc_id, self.conf.max_questions_per_article or None)
+        return cap - self.asked.get(doc_id, 0) if cap is not None else None
+
+    def _has_room(self, queue: _Queue) -> bool:
+        """Whether a unit left in the queue, or its reserve, has an article
+        with room for one unit."""
+        rest = [*queue.units[queue.pos :], *queue.reserve]
+        return any(
+            (room := self._room(doc.doc_id)) is None or room >= queue.per_unit
+            for doc, _ in rest
+        )
 
     def called_off(self) -> bool:
         """Whether to stop before the next unit. Said once, in the report."""
@@ -1352,6 +1446,8 @@ class _Build:
         if outcome.error:
             report.failures += 1
             queue.streak += 1
+            if doc.doc_id in self.asked:
+                self.asked[doc.doc_id] -= queue.per_unit * len(keys)
             if queue.spec is not None:
                 report.failure_sample = (
                     report.failure_sample or f"{queue.label}: {outcome.error}"
@@ -1430,8 +1526,23 @@ class _Build:
         keys = self._wanted(queue)
         if not keys:
             return None
-        doc, chunk = queue.units[queue.pos]
+        # Units whose article has had its questions are passed over and left
+        # unparsed; a unit for several kinds keeps the kinds that fit.
+        while True:
+            if queue.pos >= len(queue.units):
+                return None
+            doc, chunk = queue.units[queue.pos]
+            room = self._room(doc.doc_id)
+            fit = keys if room is None else keys[: max(room, 0) // queue.per_unit]
+            if fit:
+                break
+            queue.pos += 1
+            queue.capped += 1
+        keys = fit
         queue.pos += 1
+        if room is not None:
+            asked = queue.per_unit * len(keys)
+            self.asked[doc.doc_id] = self.asked.get(doc.doc_id, 0) + asked
         self.report.units_seen += 1
         if self.on_unit is not None:
             self.on_unit(
@@ -1521,6 +1632,7 @@ class _Build:
                     for queue in self.queues
                     if not queue.done
                     and (queue.pos < len(queue.units) or queue.reserve)
+                    and self._has_room(queue)
                     for key in queue.keys
                 }
                 rates = survival_rates(self.space.key, list(targets), conf)
@@ -1564,6 +1676,46 @@ class _Build:
             return over()
 
 
+def _material_types(
+    documents: list[Document],
+    conf: Settings,
+    writer: Provider,
+    report: GenerationReport,
+    should_stop: Callable[[], bool] | None,
+) -> list[Document]:
+    """The documents with their material type, the excluded types left out;
+    each article's record goes to ``report.articles``."""
+    if not documents:
+        return documents
+    types = material.classify(
+        documents,
+        conf,
+        material.provider(conf, writer),
+        halt=should_stop or (lambda: False),
+    )
+    named = material.typed(documents, types)
+    skip = [str(code) for code in conf.excluded_material_types]
+    kept: list[Document] = []
+    for doc in named:
+        left_out = material.excluded(doc, skip)
+        report.articles.append(
+            material.record(doc, types.get(doc.doc_id), skipped=left_out)
+        )
+        if not left_out:
+            kept.append(doc)
+    tally = material.counts(report.articles)
+    report.notes.append(
+        "material types: "
+        + ", ".join(f"{material.label(code)} {n}" for code, n in tally.items())
+    )
+    if len(kept) < len(named):
+        report.notes.append(
+            f"excluded material types ({', '.join(skip)}): "
+            f"{len(named) - len(kept)} articles left out"
+        )
+    return kept
+
+
 def generate_for_space(
     space: SpaceConfig,
     *,
@@ -1597,7 +1749,9 @@ def generate_for_space(
             most ``limit * pairs_per_chunk`` questions; defaults to
             ``chunks_per_run``. Every passage in the window is eligible, and a
             kind's walk stops once its budget is spent. With ``doc_ids`` it
-            only caps the budget below
+            only caps the budget below. Either way the budget is then held
+            to the kind's share of ``max_questions_per_article`` per article
+            (``plan_budget``)
         settings: Process settings
         new_cohort: Build the question pool afresh, as a separate cohort, from
             the same material. In rebuild mode this is implied
@@ -1741,6 +1895,7 @@ def generate_for_space(
                 f"{len(documents) - len(kept)} articles left out"
             )
         documents = kept
+    documents = _material_types(documents, conf, provider, report, should_stop)
 
     extractive = tuple(s.key for s in specs if s.key in EXTRACTIVE_KEYS)
     scoped = doc_ids is not None
@@ -1776,6 +1931,23 @@ def generate_for_space(
         for key in queue.keys:
             if key in report.kinds:
                 report.kinds[key].units_available = len(queue.units)
+    article_caps = {doc.doc_id: article_cap(doc, conf) for doc in documents}
+    report.plan = plan_budget(caps, article_caps, conf)
+    for key, budget in caps.items():
+        report.kinds[key].budget = budget
+    if conf.max_questions_per_article:
+        by_length = (
+            f"{conf.questions_per_1000_chars:g} per 1000 characters, "
+            f"{min(conf.min_questions_per_article, conf.max_questions_per_article)}"
+            f" to {conf.max_questions_per_article}"
+            if conf.questions_per_1000_chars
+            else f"at most {conf.max_questions_per_article}"
+        )
+        report.notes.append(
+            f"per-article cap: {by_length} questions asked of each of "
+            f"{len(documents)} articles ({report.plan['article_caps_total']} "
+            f"together), {report.plan['kind_budget']} per kind"
+        )
     budgets = dict(caps)
 
     build = _Build(
@@ -1784,6 +1956,7 @@ def generate_for_space(
         report=report,
         queues=queues,
         caps=caps,
+        article_caps=article_caps,
         provider=provider,
         collection=name,
         cohort=cohort,

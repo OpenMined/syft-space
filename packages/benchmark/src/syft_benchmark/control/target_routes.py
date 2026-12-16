@@ -25,6 +25,7 @@ from syft_benchmark.control.refusals import (
     refuse_clash,
     refuse_exa_without_key,
     refuse_run_clash,
+    refuse_tested_in_panel,
     refuse_unfiltered,
     require_enabled,
     target_or_404,
@@ -86,6 +87,7 @@ def put_target(key: str, spec: TargetSpec, conf: Guard) -> TargetView:
     effective = merge(conf, spec.instrument, spec.probe)
     refuse_clash(effective)
     refuse_exa_without_key(effective)
+    refuse_tested_in_panel(effective)
     # A target that runs on its own schedule evaluates unattended.
     refuse_unfiltered(effective, spec.enabled and bool(spec.schedule.strip()))
     with session_scope(conf) as session:

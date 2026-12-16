@@ -41,7 +41,7 @@ from syft_benchmark.report.run_view import ALONE, ARM_OF, GROUPS, WITH
 from syft_benchmark.report.search_pages import finds_article, queries_in, queries_of
 from syft_benchmark.retrieval.answer_hit import answer_shown, holds_answer
 from syft_benchmark.retrieval.arm_c import shown_of
-from syft_benchmark.runs.result_views import behavior_of
+from syft_benchmark.runs.result_views import behavior_of, names_fact_of
 
 MAX_PAGE = 100
 
@@ -81,6 +81,11 @@ def _row(entry: dict[str, Any], model: str, pair: QaPair, job: Job) -> dict[str,
         "verdict_with": with_,
         "group": group,
         "overridden": bool(overridden),
+        # A web check model gave another value for the asked fact, with
+        # sources: kept for review by hand (``web_check_disagreement`` flag).
+        "contradicts_web": bool(
+            ((pair.meta or {}).get("web_check") or {}).get("disagrees")
+        ),
     }
 
 
@@ -380,6 +385,9 @@ def _arm(
         "web_search_unused_reason": _unused_reason(audit, counted.answer),
         # A control answer's outcome; None under an owner override.
         "behavior": None if override is not None else behavior_of(counted.extra),
+        # A false-premise answer states the right fact; None — not one, graded
+        # before it, or under an owner override.
+        "names_fact": None if override is not None else names_fact_of(counted.extra),
     }
 
 

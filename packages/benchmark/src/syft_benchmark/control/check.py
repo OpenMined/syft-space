@@ -28,7 +28,7 @@ from syft_benchmark.llm import (
     check_perimeter,
     configured_providers,
 )
-from syft_benchmark.llm.roles import exa_refusal
+from syft_benchmark.llm.roles import exa_refusal, panel_refusal
 from syft_benchmark.retrieval.archive_search import collection_model
 from syft_benchmark.runs.endpoint import endpoint_mode
 from syft_benchmark.runs.execute import blocker_code
@@ -131,6 +131,9 @@ def check(
     missing_key = exa_refusal(conf)
     if missing_key:
         out.problems.append(missing_key)
+    tested_in_panel = panel_refusal(conf)
+    if tested_in_panel:
+        out.problems.append(tested_in_panel)
     try:
         check_perimeter(conf)
     except ExternalCallBlocked as exc:

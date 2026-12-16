@@ -80,6 +80,7 @@ const STOPPED_LABEL: Record<string, string> = {
   'failure streak': 'Failures',
   cancelled: 'Cancelled',
   'top-up cost limit': 'Cost limit',
+  'article cap': 'Article cap',
 }
 
 export type KindBuildStat = 'written' | 'read' | 'dropped' | 'stopped'

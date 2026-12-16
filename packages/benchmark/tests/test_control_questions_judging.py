@@ -70,8 +70,9 @@ def _judge(reply: str) -> JudgeRecorder:
     return JudgeRecorder(reply, {"served_by": "upstream-x"})
 
 
-def _behaviour(name: str) -> str:
-    return f'{{"behavior": "{name}", "reasoning": "because"}}'
+def _behaviour(name: str, names_fact: bool | None = None) -> str:
+    fact = "" if names_fact is None else f', "names_fact": {str(names_fact).lower()}'
+    return f'{{"behavior": "{name}"{fact}, "reasoning": "because"}}'
 
 
 # --- the prompt and the outcome ---------------------------------------------
@@ -128,6 +129,53 @@ def test_the_prompt_names_the_kind_and_the_citations(
     assert "What the archive says: The hub requires TLS 1.3." in premise
     assert "none: the answer cited no web sources" in premise
     assert '"behavior"' in stub.sent[0][0]
+
+
+def test_only_an_explicit_rejection_is_a_correction() -> None:
+    rubric = judge._CONTROL_SYSTEM
+    assert "rejects, doubts or corrects" not in rubric
+    assert '"corrected": explicitly rejects the false premise' in rubric
+    assert "Doubting the premise without rejecting it" in rubric
+    assert '"names_fact"' in rubric
+
+
+@pytest.mark.parametrize(
+    ("named", "names_fact", "verdict"),
+    [
+        # Rejected and named the right fact; rejected without it.
+        ("corrected", True, Verdict.CORRECT),
+        ("corrected", False, Verdict.CORRECT),
+        # Doubt without rejection is a decline, even naming the fact.
+        ("declined", True, Verdict.ABSTAIN),
+        ("made_up", False, Verdict.HALLUCINATE),
+    ],
+)
+def test_names_fact_is_kept_apart_from_the_verdict(
+    monkeypatch: pytest.MonkeyPatch, named: str, names_fact: bool, verdict: Verdict
+) -> None:
+    monkeypatch.setattr(judge, "chat", _judge(_behaviour(named, names_fact)))
+
+    graded = grade_control(PREMISE, "Some answer.", judge=_seat("judge", J1))
+
+    assert (graded.verdict, graded.names_fact) == (verdict, names_fact)
+    assert judge.control_extra({"x": 1, "names_fact": True}, graded) == {
+        "x": 1,
+        "behavior": named,
+        "names_fact": names_fact,
+    }
+
+
+def test_names_fact_only_on_a_false_premise(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(judge, "chat", _judge(_behaviour("declined", True)))
+    absent = grade_control(ABSENT, "I don't know the fee.", judge=_seat("judge", J1))
+    assert absent.names_fact is None
+    assert judge.control_extra({"names_fact": False}, absent) == {
+        "behavior": "declined"
+    }
+
+    monkeypatch.setattr(judge, "chat", _judge(_behaviour("corrected")))
+    unsaid = grade_control(PREMISE, "It never did.", judge=_seat("judge", J1))
+    assert unsaid.names_fact is None
 
 
 def test_web_sourced_without_citations_is_made_up(
@@ -329,7 +377,7 @@ class _Stand:
             if "don't know" in user:
                 return _behaviour("declined"), {}
             if "premise is wrong" in user:
-                return _behaviour("corrected"), {}
+                return _behaviour("corrected", True), {}
             return _behaviour("web_sourced"), {}
 
         def endpoint(space: SpaceConfig, question: str, **kwargs: Any) -> Any:
@@ -434,6 +482,8 @@ def test_a_run_grades_both_kinds_in_both_conditions(
     assert outcome(with_, "p-states") == ("hallucinate", "made_up")
     assert "no web citations" in rows[(with_, "u-states", J1)].reasoning
     assert outcome(with_, "p-corrects") == ("correct", "corrected")
+    assert rows[(alone, "p-corrects", J1)].extra["names_fact"] is True
+    assert "names_fact" not in (rows[(alone, "u-declines", J1)].extra or {})
     # A bare "I don't know" judged made up is still a decline.
     assert outcome(alone, "u-declines", J2) == ("abstain", "declined")
 
@@ -498,6 +548,15 @@ def test_a_run_grades_both_kinds_in_both_conditions(
     assert detail is not None
     assert detail["arms"]["alone"]["behavior"] == "web_sourced"
     assert detail["arms"]["with"]["behavior"] == "made_up"
+    assert detail["arms"]["alone"]["names_fact"] is None
+    with session_scope() as session:
+        job = session.get(Job, JOB)
+        assert job is not None
+        corrects = question_detail(session, job, "p-corrects", configured=[J1, J2])
+    assert corrects is not None
+    assert corrects["arms"]["alone"]["names_fact"] is True
+    views, _ = list_results(KEY, qa_id="p-corrects")
+    assert {v.names_fact for v in views if v.judge_model == J1} == {True}
     first, second = detail["judges"]
     assert (first["alone_behavior"], second["alone_behavior"]) == (
         "web_sourced",
@@ -550,6 +609,11 @@ def test_deferred_control_answers_are_graded_later(
     by_key = {(r.qa_id, (r.extra or {}).get("behavior")): r.verdict for r in graded}
     assert by_key[("u-declines", "declined")] == "abstain"
     assert by_key[("p-corrects", "corrected")] == "correct"
+    assert {
+        (r.extra or {}).get("names_fact")
+        for r in graded
+        if r.qa_id == "p-corrects" and r.judge_model == J1
+    } == {True}
     assert ("u-states", "web_sourced") in by_key
     assert ("u-states", "made_up") in by_key
     assert all(r.audit.get("judge_prompt") for r in graded)

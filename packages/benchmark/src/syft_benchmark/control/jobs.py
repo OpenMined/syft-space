@@ -870,6 +870,11 @@ def _record_cost(
         cost["exa_by_role"] = {
             role: round(v, 6) for role, v in meter.exa_by_role.items()
         }
+    # The web_check role per model; recorded only where a check was priced.
+    if meter.web_check_by_model:
+        cost["web_check_by_model"] = {
+            model: round(v, 6) for model, v in meter.web_check_by_model.items()
+        }
     try:
         with session_scope(settings) as session:
             job = session.get(Job, job_id)

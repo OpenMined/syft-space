@@ -20,6 +20,7 @@ from syft_benchmark.config import (
 )
 from syft_benchmark.db.models import Job
 from syft_benchmark.db.session import session_scope
+from syft_benchmark.llm.roles import panel_models
 from syft_benchmark.retrieval.archive_search import ARCHIVE_SEARCH
 
 ACTIVE_STATES = (JobState.QUEUED.value, JobState.RUNNING.value)
@@ -34,6 +35,17 @@ PRIMARY_JUDGE = "primary_judge"
 # The web check gate the launch asked through.
 WEB_CHECK_MODEL = "web_check_model"
 WEB_CHECK_JUDGE = "web_check_judge"
+# Every web check model, in the order asked (``roles.panel_models``).
+WEB_CHECK_PANEL = "web_check_panel"
+# What the screening was; absent — before version 2.
+SCREENING_VERSION = "screening_version"
+# Its value now: 2 — a panel of web check models and "contradicts the web".
+SCREENING_VERSION_NOW = 2
+# How control answers were graded; absent — before version 2.
+GRADING_VERSION = "grading_version"
+# Its value now: 2 — only an explicit rejection of a false premise is
+# "corrected" (doubt is "declined"), and ``names_fact`` is recorded.
+GRADING_VERSION_NOW = 2
 MANUAL_PRIORITY = "manual_status_priority"
 # The article window of a pipeline launch (``document_window_days``).
 WINDOW_DAYS = "window_days"
@@ -46,6 +58,11 @@ WINDOW_TO = "window_to"
 COST = "cost"
 # The build per kind (``pipeline.KindStats.as_dict``).
 GENERATION = "generation"
+# How the build was sized (``pipeline.GenerationReport.plan``): articles in
+# play, the per-article cap, the per-kind budget before and after it.
+GENERATION_PLAN = "generation_plan"
+# The articles in play with their material type (``material.record``).
+ARTICLES = "articles"
 # Where the job's time went (``runs.timing``; report API, "Timing").
 TIMING = "timing"
 # The launch's effective settings, secrets left out, and the sha256 of their
@@ -69,6 +86,9 @@ SNAPSHOT_KEYS = frozenset(
         JUDGE_POLICY,
         PRIMARY_JUDGE,
         WEB_CHECK_MODEL,
+        WEB_CHECK_PANEL,
+        SCREENING_VERSION,
+        GRADING_VERSION,
         WEB_CHECK_JUDGE,
         MANUAL_PRIORITY,
         WINDOW_DAYS,
@@ -76,6 +96,8 @@ SNAPSHOT_KEYS = frozenset(
         WINDOW_TO,
         COST,
         GENERATION,
+        GENERATION_PLAN,
+        ARTICLES,
         TIMING,
         SETTINGS_SNAPSHOT,
         SETTINGS_HASH,
@@ -101,9 +123,13 @@ HASH_EXCLUDED: frozenset[str] = frozenset(
         "document_window_days",
         "document_window_end",
         "excluded_url_sections",
+        "excluded_material_types",
         "dataset_mode",
         "dataset_max_pairs",
         "chunks_per_run",
+        "max_questions_per_article",
+        "questions_per_1000_chars",
+        "min_questions_per_article",
         "passages_per_document",
         "pairs_per_chunk",
         "min_chunk_chars",
@@ -171,6 +197,9 @@ def judging_snapshot(settings: Settings) -> dict[str, Any]:
         JUDGE_PANEL: configured_panel(settings),
         JUDGE_POLICY: settings.judge_policy.value,
         WEB_CHECK_MODEL: settings.filter_model or "",
+        WEB_CHECK_PANEL: panel_models(settings),
+        SCREENING_VERSION: SCREENING_VERSION_NOW,
+        GRADING_VERSION: GRADING_VERSION_NOW,
         WEB_CHECK_JUDGE: web_check_judge(settings),
         MANUAL_PRIORITY: settings.manual_status_priority.value,
     }
@@ -202,8 +231,13 @@ HASH_EXCLUDED_WHEN_EMPTY: frozenset[str] = frozenset(
         "web_search_excluded_domains",
         "web_check_mirror_domains",
         "web_check_recheck_days",
+        "web_check_panel",
     }
 )
+
+# Left out of the hash at this value: it decides nothing about which questions
+# are asked, so a launch at it hashes like one whose snapshot lacks the field.
+HASH_EXCLUDED_AT: dict[str, Any] = {"web_check_disagreement": "flag"}
 
 
 def settings_hash(snapshot: dict[str, Any]) -> str:
@@ -212,7 +246,9 @@ def settings_hash(snapshot: dict[str, Any]) -> str:
     method = {
         k: v
         for k, v in snapshot.items()
-        if k not in HASH_EXCLUDED and not (k in HASH_EXCLUDED_WHEN_EMPTY and not v)
+        if k not in HASH_EXCLUDED
+        and not (k in HASH_EXCLUDED_WHEN_EMPTY and not v)
+        and not (k in HASH_EXCLUDED_AT and v == HASH_EXCLUDED_AT[k])
     }
     canonical = json.dumps(
         method, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -256,8 +292,13 @@ def job_gate(job: Job) -> Settings | None:
     params = job.params or {}
     if WEB_CHECK_MODEL not in params:
         return None
+    panel = params.get(WEB_CHECK_PANEL)
     return Settings.model_construct(
         filter_model=str(params.get(WEB_CHECK_MODEL) or "") or None,
+        # The panel as launched, its first model being ``filter_model``.
+        web_check_panel=[str(m) for m in panel[1:]] if isinstance(panel, list) else [],
+        subject_models=[],
+        generator_model="",
         manual_status_priority=ManualStatusPriority(
             params.get(MANUAL_PRIORITY) or ManualStatusPriority.FILTER.value
         ),
@@ -265,19 +306,43 @@ def job_gate(job: Job) -> Settings | None:
 
 
 def record_generation(
-    job_id: str, kinds: list[dict[str, Any]], settings: Settings | None = None
+    job_id: str,
+    kinds: list[dict[str, Any]],
+    settings: Settings | None = None,
+    plan: dict[str, Any] | None = None,
 ) -> None:
-    """Keep the job's per-kind build stats in its params."""
+    """Keep the job's per-kind build stats, and how the build was sized, in
+    its params."""
     with session_scope(settings) as session:
         job = session.get(Job, job_id)
         if job is not None:
-            job.params = {**(job.params or {}), GENERATION: kinds}
+            extra = {GENERATION_PLAN: plan} if plan else {}
+            job.params = {**(job.params or {}), GENERATION: kinds, **extra}
 
 
 def generation_of(job: Job) -> list[dict[str, Any]]:
     """The job's per-kind build stats; empty when none were kept."""
     kinds = (job.params or {}).get(GENERATION)
     return [k for k in kinds if isinstance(k, dict)] if isinstance(kinds, list) else []
+
+
+def record_articles(
+    job_id: str, articles: list[dict[str, Any]], settings: Settings | None = None
+) -> None:
+    """Keep the build's articles, each with its material type, in the job's
+    params; nothing when the build named none."""
+    if not articles:
+        return
+    with session_scope(settings) as session:
+        job = session.get(Job, job_id)
+        if job is not None:
+            job.params = {**(job.params or {}), ARTICLES: articles}
+
+
+def article_records(job: Job) -> list[dict[str, Any]]:
+    """The build's article records; empty when none were kept."""
+    found = (job.params or {}).get(ARTICLES)
+    return [a for a in found if isinstance(a, dict)] if isinstance(found, list) else []
 
 
 def how_tested(job: Job) -> dict[str, Any]:

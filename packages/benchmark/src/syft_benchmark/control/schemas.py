@@ -38,10 +38,12 @@ from syft_benchmark.config import (
     JudgePolicy,
     JudgeReasoningEffort,
     ManualStatusPriority,
+    MaterialType,
     PairStatus,
     TextMetric,
     Verdict,
     WebCheckEngine,
+    WebDisagreement,
     WebSearchEngine,
     search_domains,
     url_sections,
@@ -179,6 +181,24 @@ class Instrument(Layer):
         default=None,
         description="The web check's judge",
     )
+    web_check_panel: list[str] | None = Field(
+        default=None,
+        max_length=8,
+        description=(
+            "More web check models, asked after the web check model, each with "
+            "its own search; a question any of them answers is dropped. Not a "
+            "tested model: the check would drop exactly what that model knows. "
+            "Empty — the web check model alone"
+        ),
+    )
+    web_check_disagreement: WebDisagreement | None = Field(
+        default=None,
+        description=(
+            "A question a web check model contradicts with sources (another "
+            "value for the asked fact): flag (kept and marked for review by "
+            "hand) or reject"
+        ),
+    )
     web_check_engine: WebCheckEngine | None = Field(
         default=None,
         description=(
@@ -285,6 +305,17 @@ class Instrument(Layer):
         default=None,
         description="The quality check model; empty — the question writer",
     )
+    material_type_check: bool | None = Field(
+        default=None,
+        description="Name each article's material type before writing from it",
+    )
+    material_type_model: str | None = Field(
+        default=None,
+        description=(
+            "The material type model; empty — the quality check model, else "
+            "the question writer"
+        ),
+    )
     consistency_floor: float | None = Field(default=None, ge=0.0, le=1.0)
 
     # --- Everything else about the instrument
@@ -332,7 +363,7 @@ class Instrument(Layer):
     def _search_domains(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else search_domains(value)
 
-    @field_validator("subject_models", "judge_models")
+    @field_validator("subject_models", "judge_models", "web_check_panel")
     @classmethod
     def _every_model_name(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else [_model_name(name) for name in value]
@@ -358,6 +389,13 @@ class Probe(Layer):
             "written from. Empty — none"
         ),
     )
+    excluded_material_types: list[MaterialType] | None = Field(
+        default=None,
+        description=(
+            "Material types (column, review, guide...) whose articles no "
+            "question is written from. Empty — none"
+        ),
+    )
     dataset_max_pairs: int | None = Field(
         default=None, ge=0, description="Cap on active items. Zero — no cap"
     )
@@ -379,6 +417,25 @@ class Probe(Layer):
             "The question budget: each kind writes at most chunks_per_run x "
             "pairs_per_chunk questions per run, walking every passage in the window"
         ),
+    )
+    max_questions_per_article: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "The most questions the writer is asked for from one article in a "
+            "run, top-ups included, however long the article. Zero — no limit"
+        ),
+    )
+    questions_per_1000_chars: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "An article's cap by its length, per 1000 characters. Zero — "
+            "every article gets max_questions_per_article"
+        ),
+    )
+    min_questions_per_article: int | None = Field(
+        default=None, ge=0, description="The lowest cap a short article gets"
     )
     pairs_per_chunk: int | None = Field(default=None, ge=1)
     min_chunk_chars: int | None = Field(default=None, ge=0)
@@ -1024,6 +1081,11 @@ class ResultResponse(BaseModel):
         description="A control question's outcome: declined, corrected, "
         "web_sourced or made_up; null on an answerable question and on a row "
         "the judge did not grade",
+    )
+    names_fact: bool | None = Field(
+        default=None,
+        description="A false-premise answer states the right fact (does not "
+        "change the verdict); null elsewhere and on rows graded before it",
     )
     text_metrics: dict[str, float] | None = Field(
         default=None,
