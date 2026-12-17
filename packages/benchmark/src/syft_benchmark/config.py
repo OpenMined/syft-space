@@ -1059,6 +1059,16 @@ class Settings(BaseSettings):
             "model call"
         ),
     )
+    writer_prompt_cache: bool = Field(
+        default=True,
+        description=(
+            "Mark the question writer's prompts for the provider's prompt cache "
+            "where the model caches only at a marker (Anthropic models through "
+            "OpenRouter): the system prompt and the whole article its calls "
+            "repeat, and the article the quality check repeats. Other providers "
+            "cache a repeated prefix by themselves"
+        ),
+    )
     material_type_check: bool = Field(
         default=True,
         description=(

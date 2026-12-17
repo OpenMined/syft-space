@@ -41,6 +41,7 @@ from syft_benchmark.llm.exa import (
     mark_refused,
     refused_reason,
 )
+from syft_benchmark.llm.prompt_cache import marked_messages, takes_markers
 from syft_benchmark.llm.providers import api_root, kind_for_url
 from syft_benchmark.llm.tuning import judge_tuning, refuses_tuning
 from syft_benchmark.llm.web_search import (
@@ -118,6 +119,8 @@ def chat(
     search_tool: SearchTool | None = None,
     judging: bool = False,
     role: str | None = None,
+    prompt_cache: bool = False,
+    cache_prefix: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """A single call to the chat endpoint.
 
@@ -169,6 +172,13 @@ def chat(
             provider's refusal of either steps it down
         role: Who the call is made for, for the job's cost by role
             (``cost.ROLES``); ``cost.acting_as`` overrides it
+        prompt_cache: Mark the prompt for caching where the model caches only
+            at a marker (an Anthropic model through OpenRouter,
+            ``prompt_cache.takes_markers``): the end of the system prompt and
+            of ``cache_prefix``. Other providers cache a repeated prefix by
+            themselves and are sent the plain prompt. Ignored with ``messages``
+        cache_prefix: The start of ``user_prompt`` that other calls repeat
+            (an article several calls write from); "" — none
 
     Returns:
         The answer text and usage, extended with cost_usd (USD the provider
@@ -226,6 +236,8 @@ def chat(
         ],
     }
     asked_effort = conf.judge_reasoning_effort.value
+    if prompt_cache and messages is None and takes_markers(chosen, base_url, conf):
+        body["messages"] = marked_messages(system_prompt, user_prompt, cache_prefix)
     if judging:
         body.pop("temperature")
         body.update(judge_tuning(chosen, base_url, conf))

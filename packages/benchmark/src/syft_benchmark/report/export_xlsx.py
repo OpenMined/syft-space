@@ -1,12 +1,12 @@
 """The Excel export of one run (job): everything that took part, full texts.
 
-Nine sheets (report API, "Excel export"): Run, Generated, Rejected, Kept,
-Writer calls, Filter, Answers, Judging, Timing. A combined run adds a Members
-sheet after Run; its Filter, Answers and Judging rows lead with the member
-job, and "Counted" marks only the observation its figures count. Rows follow
-the question order (``question_order``). A text longer than an Excel cell
-holds continues in "(part 2)", "(part 3)" columns of the same row. What a run
-did not record is left empty.
+Ten sheets (report API, "Excel export"): Run, Material types, Generated,
+Rejected, Kept, Writer calls, Filter, Answers, Judging, Timing. A combined run
+adds a Members sheet after Run; its Filter, Answers and Judging rows lead with
+the member job, and "Counted" marks only the observation its figures count.
+Rows follow the question order (``question_order``). A text longer than an
+Excel cell holds continues in "(part 2)", "(part 3)" columns of the same row.
+What a run did not record is left empty.
 
 Written with openpyxl in write-only mode: one sheet's rows are built in memory
 (the part columns must be known before the header), written, then dropped.
@@ -40,6 +40,7 @@ from syft_benchmark.llm.web_search import (
     cites_article,
     exa_cost_of,
     search_exclusion_of,
+    search_limit_reached_of,
     search_over_cap_of,
 )
 from syft_benchmark.question_order import answer_order, pair_key, pair_order
@@ -81,6 +82,7 @@ MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 SHEETS = (
     "Run",
+    "Material types",
     "Generated",
     "Rejected",
     "Kept",
@@ -631,6 +633,9 @@ ANSWER_COLS = (
     Col("Answer", 60, long=True),
     Col("Web search", 10),
     Col("Searches", 9),
+    # The Exa API engine: its searches reached the cap and the model was told
+    # to answer (``search_limit_reached_of``); it never searches past it.
+    # Another engine: the provider made more searches than the cap.
     Col("Over search cap", 9),
     Col("Citations", 40, long=True),
     Col("Search queries", 60, long=True),
@@ -776,7 +781,10 @@ def _answer_rows(
     call = _dict(audit.get("call"))
     metrics = _dict(_dict(result.extra).get("text_metrics"))
     requests = call.get("web_search_requests")
-    over = search_over_cap_of(audit)
+    # The Exa API engine runs no search past the cap: whether it reached it.
+    over = search_limit_reached_of(audit)
+    if over is None:
+        over = search_over_cap_of(audit)
     # Searched, but the provider does not say how often (Claude).
     unknown = (
         UNKNOWN if call.get("web_search") and not isinstance(requests, int) else None
@@ -1136,6 +1144,64 @@ def _timing_rows(timing: dict[str, Any]) -> list[list[Any]]:
 
 
 RUN_COLS = (Col("Field", 34), Col("Value", 60, long=True))
+# The run by material type (``run_view.material_breakdown``): one row per type
+# with every model pooled, then one per type and model. Accuracy is a share of
+# the graded answers; lift is in points.
+MATERIAL_COLS = (
+    Col("Material type", 30),
+    Col("Model", 26),
+    Col("Articles", 9),
+    Col("Excluded", 9),
+    Col("Written", 9),
+    Col("Kept", 9),
+    Col("Yield", 9),
+    Col("In the figures", 9),
+    Col("Accuracy on its own", 10),
+    Col("Accuracy with data", 10),
+    Col("Lift (points)", 9),
+)
+ALL_MODELS = "all models"
+# The type of articles no call named (off, failed, or older runs).
+NOT_NAMED = "not named"
+
+
+def _material_type_rows(report: dict[str, Any]) -> list[list[Any]]:
+    """The Material types sheet: each type pooled, then each model on it."""
+
+    def figures(row: dict[str, Any]) -> list[Any]:
+        return [
+            row.get("asked"),
+            row.get("rate_alone"),
+            row.get("rate_with"),
+            row.get("lift"),
+        ]
+
+    out: list[list[Any]] = []
+    for row in report.get("materials") or []:
+        code = str(row.get("material_type") or material.UNKNOWN)
+        name = NOT_NAMED if code == material.UNKNOWN else material.label(code)
+        out.append(
+            [
+                name,
+                ALL_MODELS,
+                row.get("articles"),
+                row.get("excluded"),
+                row.get("written"),
+                row.get("kept"),
+                row.get("yield"),
+                *figures(row),
+            ]
+        )
+        for model in report.get("models") or []:
+            for found in model.get("materials") or []:
+                if found.get("material_type") == code:
+                    out.append(
+                        [name, model.get("model"), None, None, None, None, None]
+                        + figures(found)
+                    )
+    return out
+
+
 REJECTED_COLS = (
     Col("Stage", 14),
     Col("Reason", 16),
@@ -1194,6 +1260,7 @@ def write(
         RUN_COLS,
         _run_rows(session, job, target, report, counts, len(asked_ids)),
     )
+    _sheet(wb, "Material types", MATERIAL_COLS, _material_type_rows(report))
 
     written = _ordered(row for row in pairs if row.job_id == job.id)
     kept = _kept(session, job, pairs, found, asked_ids)
@@ -1428,6 +1495,7 @@ def _write_combined(
         MEMBER_COLS,
         [_member_cells(m) for m in report.get("members") or []],
     )
+    _sheet(wb, "Material types", MATERIAL_COLS, _material_type_rows(report))
 
     pairs = job_pairs(session, job.target, ids)
     found = [(m.id, d) for m in members for d in job_decisions(pairs, m.id)]

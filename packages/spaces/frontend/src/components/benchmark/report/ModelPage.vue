@@ -169,6 +169,17 @@
       </div>
     </section>
 
+    <section
+      v-if="details && materials.length"
+      class="space-y-2.5"
+      aria-labelledby="materials-title"
+      data-testid="model-materials"
+    >
+      <h2 id="materials-title" class="text-base font-semibold">By material type</h2>
+      <p class="text-sm text-muted-foreground">Right answers by the article’s type.</p>
+      <MaterialTypesTable :rows="materials" />
+    </section>
+
     <section class="space-y-2.5" aria-labelledby="closer-title">
       <h2 id="closer-title" class="text-base font-semibold">Look closer</h2>
       <div class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
@@ -197,6 +208,8 @@ import type { BenchmarkTally } from '@/api/types'
 import Hint from '../Hint.vue'
 import { kindLabel } from '../kinds'
 import AlertBadge from './AlertBadge.vue'
+import MaterialTypesTable from './details/MaterialTypesTable.vue'
+import { useDetails } from './details/useDetails'
 import { useRun } from './context'
 import { count, DASH, pct, points } from './figures'
 import { modelName, vendorName, verdictTip } from './labels'
@@ -204,8 +217,10 @@ import { checksLocation, questionsLocation } from './routing'
 import { isTrick } from './selectors'
 import { compareKinds } from '../questionOrder'
 import { GUESS_TIP, guessText } from '../labels'
+import { materialRows } from './materialTypes'
 
 const run = useRun()
+const details = useDetails()
 
 const report = computed(() => run.modelReport.value)
 const name = computed(() => (run.model.value ? modelName(run.model.value) : ''))
@@ -299,6 +314,8 @@ function countedText(right: number, graded: number): string {
 const kinds = computed(() =>
   [...(report.value?.kinds ?? [])].sort((a, b) => compareKinds(a.generator, b.generator)),
 )
+
+const materials = computed(() => materialRows(report.value?.materials))
 
 const links = computed(() => {
   const model = run.model.value ?? ''

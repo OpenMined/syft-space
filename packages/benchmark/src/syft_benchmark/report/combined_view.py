@@ -149,8 +149,9 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
                 for _, chosen in picks
                 if chosen.counted is not None
             ]
+    types = run_view.material_of(session, [qa for qa, *_ in pairs])
     core = run_view.aggregate_core(
-        pairs, answers, rows, run_params, errors, origin=origin
+        pairs, answers, rows, run_params, errors, origin=origin, material_types=types
     )
 
     runs = run_view.summaries(session, members, configured=configured)
@@ -179,6 +180,7 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
         "run": run,
         "funnel": _funnel([p[0] for p in parts.values()]),
         "models": core.reports,
+        "materials": run_view.material_breakdown(session, members, core, types),
         "judges": _judges([judges_of[i] for i in ids]),
         "method": method,
         "questions": core.index,

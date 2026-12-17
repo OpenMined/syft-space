@@ -501,6 +501,38 @@ def test_a_build_only_job_and_older_records(client: TestClient, clean: Any) -> N
     ]
 
 
+def test_the_material_types_sheet(client: TestClient, clean: Any) -> None:
+    auth = console_auth(client, KEY, endpoint="Support KB")
+    _seed()
+    with session_scope() as session:
+        for qa, code in (("qa1", "news"), ("qa2", "news"), ("m1", "column")):
+            row = session.get(QaPair, qa)
+            assert row is not None
+            row.meta = {**(row.meta or {}), "material_type": code}
+        job = session.get(Job, JOB)
+        assert job is not None
+        job.params = {
+            **(job.params or {}),
+            job_params.ARTICLES: [
+                {"doc_id": "a", "material_type": "news", "excluded": False},
+                {"doc_id": "b", "material_type": "column", "excluded": False},
+            ],
+        }
+    wb = _download(client, auth)
+
+    rows = _sheet(wb, "Material types")
+    pooled = {r["Material type"]: r for r in rows if r["Model"] == "all models"}
+    assert list(pooled) == ["column or opinion", "news report", "not named"]
+    news = pooled["news report"]
+    assert (news["Articles"], news["Written"], news["In the figures"]) == (1, 2, 1)
+    assert news["Kept"] == 2 and news["Yield"] == 1
+    # Each model's figures on the type follow its pooled row.
+    at = rows.index(next(r for r in rows if r is news))
+    assert rows[at + 1]["Material type"] == "news report"
+    assert rows[at + 1]["Model"] in (M1, M2)
+    assert rows[at + 1]["Articles"] is None
+
+
 def _logged(call: str, minute: int, **extra: Any) -> WriterCall:
     return WriterCall(
         id=f"log-{call}",

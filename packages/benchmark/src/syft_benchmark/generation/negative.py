@@ -64,7 +64,7 @@ fragment does NOT state.
 question about something unrelated is useless here: it must look like a \
 question a real user of these documents would ask.
 10. The property you ask about must be absent from the fragment and from \
-the rest of the story where it is shown. Do not ask something either \
+the whole story where it is shown. Do not ask something either \
 answers, even partly.
 11. Do not invent a value and do not hint at one.
 12. Ask for exactly ONE missing detail. Never combine two asks in one question.

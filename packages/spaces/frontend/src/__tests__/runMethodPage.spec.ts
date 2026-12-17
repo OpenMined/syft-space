@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { computed, defineComponent, h, shallowRef } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { computed, defineComponent, h, nextTick, shallowRef } from 'vue'
 import { mount } from '@vue/test-utils'
-import type { BenchmarkRunReport } from '@/api/types'
+import type { BenchmarkMaterialRow, BenchmarkRunReport } from '@/api/types'
 import RunMethodPage from '@/components/benchmark/report/RunMethodPage.vue'
 import { provideRun } from '@/components/benchmark/report/context'
+import { useDetails } from '@/components/benchmark/report/details/useDetails'
+
+vi.mock('@/api/endpoints/benchmarks', () => ({
+  benchmarksApi: { getRunGenerated: vi.fn().mockResolvedValue({ kinds: [], items: [], total: 0 }) },
+}))
 import { GEMINI, GPT, OPUS, QWEN, modelReport, runReport } from './reportFixtures'
 
 function mountPage(report: BenchmarkRunReport) {
@@ -121,6 +126,64 @@ describe('RunMethodPage', () => {
         '4',
       ],
     ])
+  })
+
+  describe('by material type', () => {
+    afterEach(() => {
+      useDetails().value = false
+    })
+
+    function material(code: string, extra: Partial<BenchmarkMaterialRow>): BenchmarkMaterialRow {
+      return {
+        material_type: code,
+        articles: 10,
+        excluded: 0,
+        written: 20,
+        kept: 15,
+        yield: 0.75,
+        asked: 12,
+        graded_alone: 24,
+        graded_with: 24,
+        right_alone: 6,
+        right_with: 18,
+        rate_alone: 0.25,
+        rate_with: 0.75,
+        lift: 50,
+        ...extra,
+      }
+    }
+
+    function withMaterials(): BenchmarkRunReport {
+      return runReport({
+        materials: [
+          material('news', {}),
+          material('column', { rate_with: 0.2, lift: -5 }),
+          // Excluded: no question written or asked, so no line.
+          material('guide', { excluded: 4, written: 0, kept: 0, yield: null, asked: 0 }),
+          material('unknown', { articles: 2, written: 3, kept: 3, yield: 1, asked: 2 }),
+        ],
+      })
+    }
+
+    it('shows the table only in the details view', async () => {
+      const wrapper = mountPage(withMaterials())
+      expect(wrapper.find('[data-testid="run-materials"]').exists()).toBe(false)
+      useDetails().value = true
+      await nextTick()
+      const rows = wrapper.findAll('[data-testid="material-row"]')
+      expect(rows.map((r) => r.findAll('td').map((c) => c.text()))).toEqual([
+        ['News report', '10', '20', '75%', '12', '25%', '75%', '+50'],
+        ['Column or opinion', '10', '20', '75%', '12', '25%', '20%', '−5'],
+        ['Not named', '2', '3', '100%', '2', '25%', '75%', '+50'],
+      ])
+    })
+
+    it('has no table when no type was named', async () => {
+      useDetails().value = true
+      const wrapper = mountPage(runReport())
+      await nextTick()
+      expect(wrapper.find('[data-testid="run-materials"]').exists()).toBe(false)
+    })
   })
 
   it('shows the grading words', () => {

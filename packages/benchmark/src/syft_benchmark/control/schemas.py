@@ -323,6 +323,13 @@ class Instrument(Layer):
         default=None,
         description="Measure the endpoint's search on the new questions",
     )
+    writer_prompt_cache: bool | None = Field(
+        default=None,
+        description=(
+            "Mark the writer's repeated prompt parts for the provider's cache "
+            "(Anthropic models through OpenRouter)"
+        ),
+    )
     material_type_check: bool | None = Field(
         default=None,
         description="Name each article's material type before writing from it",

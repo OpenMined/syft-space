@@ -5,7 +5,7 @@ the year in every date. And the rules that keep the quality check's
 rejects from being written at all (Tempo 29.11–02.12, la diaria 3–7.12): news
 rather than background, attributed forecasts, figures with their period,
 fill-in blanks that no weekday or publish date gives away, false premises and
-lies common knowledge does not catch, traps the rest of the story does not
+lies common knowledge does not catch, traps the whole story does not
 answer.
 """
 
@@ -24,6 +24,7 @@ from syft_benchmark.generation.generators import (
     Scope,
     document_prompt,
     user_prompt,
+    user_prompt_parts,
 )
 from syft_benchmark.generation.wording import (
     ANCHOR_RULE,
@@ -259,7 +260,7 @@ def test_without_a_wrong_weekday_the_prompt_has_no_note() -> None:
     assert document_prompt(doc, 1).endswith(f'{DATED}\n"""\n\nGenerate 1.')
 
 
-def test_every_chunk_writer_sees_the_rest_of_the_story() -> None:
+def test_every_chunk_writer_sees_the_whole_story() -> None:
     # A trap the rest of the article answers fails the gate; a fragment names
     # an event, an abbreviation or a person no better than the rest of the
     # story does (la diaria, The Atlantic 13-15.12: ambiguous entities).
@@ -269,16 +270,33 @@ def test_every_chunk_writer_sees_the_rest_of_the_story() -> None:
     for key, spec in GENERATORS.items():
         assert spec.whole_story is (spec.scope is Scope.CHUNK), key
     shown = user_prompt(doc, first, 2, whole_story=True)
-    assert "The rest of the story:" in shown
+    assert "The whole story:" in shown
     assert "Puan Maharani" in shown
     assert "Puan Maharani" not in user_prompt(doc, first, 2)
-    # A one-chunk article has no rest to show.
-    assert "rest of the story" not in user_prompt(
-        _doc(first), first, 2, whole_story=True
-    )
-    assert "absent from the fragment and from the rest of the story" in _flat(
+    assert "absent from the fragment and from the whole story" in _flat(
         "unanswerable_property"
     )
+
+
+def test_the_whole_story_comes_first_and_the_fragment_last() -> None:
+    # Calls on one article share everything up to the fragment, so a
+    # provider's prompt cache can serve it (``writer_prompt_cache``).
+    first = _chunk(0, DATED)
+    second = _chunk(1, "Ketua DPR Puan Maharani memimpin rapat itu.")
+    doc = _doc(first, second)
+    shared, own = user_prompt_parts(doc, first, 2, whole_story=True)
+    assert shared + own == user_prompt(doc, first, 2, whole_story=True)
+    assert shared.startswith("Document: Pelantikan Wakil Presiden\n")
+    assert "The whole story:" in shared and "Puan Maharani" in shared
+    assert "Fragment:" not in shared
+    assert own.index("Fragment:") < own.index(DATED)
+    assert own.endswith(f'{DATED}\n"""\n\nGenerate exactly 2 pairs.')
+    # Another passage, another count: the same shared part.
+    other, mine = user_prompt_parts(doc, second, 3, whole_story=True)
+    assert other == shared
+    assert "Puan Maharani" in mine and DATED not in mine
+    # Without the whole story nothing is shared.
+    assert user_prompt_parts(doc, first, 2)[0] == ""
 
 
 def _writer_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -292,7 +310,7 @@ def _writer_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return users
 
 
-def test_the_writer_calls_send_the_rest_of_the_story(
+def test_the_writer_calls_send_the_whole_story(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     users = _writer_calls(monkeypatch)
@@ -304,8 +322,11 @@ def test_the_writer_calls_send_the_rest_of_the_story(
     pipeline._run_llm_generator(GENERATORS["mcq"], doc, first, conf, role)
     assert len(users) == 2
     for user in users:
-        assert "The rest of the story:" in user
+        assert "The whole story:" in user
         assert "Puan Maharani" in user
+    # Both calls repeat the same opening: the article, not the kind or passage.
+    shared = user_prompt_parts(doc, first, 2, whole_story=True)[0]
+    assert all(user.startswith(shared) for user in users)
 
 
 # --- naming: people, abbreviations, events -------------------------------------
@@ -346,26 +367,26 @@ def test_chunk_writers_build_on_the_fragment_and_name_from_the_story(
 ) -> None:
     assert WHOLE_STORY_RULE in PROMPTS[writer]
     flat = " ".join(WHOLE_STORY_RULE.split())
-    assert 'The text under "The rest of the story" is context only' in flat
-    assert "on the fragment alone" in flat
+    assert 'The text under "The whole story" is context only' in flat
+    assert "on the fragment alone, which is one part of it" in flat
     assert "an event's date and competition or body" in flat
     assert "to tell the news this story reports from the background" in flat
 
 
 @pytest.mark.parametrize("writer", ["multihop_synthesis", "tiered_explanation"])
-def test_document_writers_get_no_rest_of_the_story_rule(writer: str) -> None:
+def test_document_writers_get_no_whole_story_rule(writer: str) -> None:
     assert WHOLE_STORY_RULE not in PROMPTS[writer]
 
 
 def test_a_fill_in_adds_from_the_story_in_brackets_never_by_the_blank() -> None:
     flat = _flat("fill_in")
-    assert "and the fragment or the rest of the story says more" in flat
+    assert "and the fragment or the whole story says more" in flat
     assert (
         '"el partido [Peñarol-Nacional del Torneo Clausura, 30 de noviembre de '
         '2026]"' in flat
     )
     assert "never next to the blank" in flat
     assert (
-        "The sentence stays verbatim; whatever the rest of the story adds goes "
-        "in square brackets." in flat
+        "The sentence stays verbatim; whatever the whole story adds goes in "
+        "square brackets." in flat
     )

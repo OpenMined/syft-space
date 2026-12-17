@@ -80,7 +80,7 @@ from syft_benchmark.generation.generators import (
     document_prompt,
     document_text,
     reasons,
-    user_prompt,
+    user_prompt_parts,
     writer_passage,
 )
 from syft_benchmark.generation.language import detect_language, written_text
@@ -806,7 +806,10 @@ def _extractive_for_chunk(
     system = COMBINED_SYSTEM.format(n=conf.pairs_per_chunk)
     passage = writer_passage(doc, chunk)
     whole_story = any(GENERATORS[k].whole_story for k in EXTRACTIVE_KEYS if k in keys)
-    user = user_prompt(doc, chunk, conf.pairs_per_chunk, whole_story=whole_story)
+    shared, own = user_prompt_parts(
+        doc, chunk, conf.pairs_per_chunk, whole_story=whole_story
+    )
+    user = shared + own
     raw = ""
     usage: dict[str, Any] = {}
     try:
@@ -820,6 +823,8 @@ def _extractive_for_chunk(
                 web_search=searching,
                 web_search_engine=engine,
                 role=cost.WRITER,
+                prompt_cache=conf.writer_prompt_cache,
+                cache_prefix=shared,
             )
     except LLMError as exc:
         out.error = str(exc)
@@ -861,11 +866,15 @@ def _run_llm_generator(
     one with an empty reply.
     """
     tasks = 1 if generator.single_item else conf.pairs_per_chunk
+    shared = ""
     if generator.scope is Scope.DOCUMENT:
         prompt = document_prompt(doc, tasks)
     else:
         assert chunk is not None
-        prompt = user_prompt(doc, chunk, tasks, whole_story=generator.whole_story)
+        shared, own = user_prompt_parts(
+            doc, chunk, tasks, whole_story=generator.whole_story
+        )
+        prompt = shared + own
     passage = writer_passage(doc, chunk)
 
     # A single long item starts from the shared answer ceiling: from a
@@ -890,6 +899,8 @@ def _run_llm_generator(
             web_search=searching,
             web_search_engine=engine,
             role=cost.WRITER,
+            prompt_cache=conf.writer_prompt_cache,
+            cache_prefix=shared,
         )
     except LLMError as exc:
         failed = str(exc)

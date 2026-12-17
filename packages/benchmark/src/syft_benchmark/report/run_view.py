@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, NamedTuple
@@ -48,7 +48,7 @@ from syft_benchmark.db.models import (
     RunAggregate,
 )
 from syft_benchmark.db.session import session_scope
-from syft_benchmark.generation import gold
+from syft_benchmark.generation import gold, material
 from syft_benchmark.generation.article_dates import DATE_KEY
 from syft_benchmark.generation.generators import GENERATORS
 from syft_benchmark.question_order import pair_order
@@ -67,6 +67,7 @@ from syft_benchmark.report.job_params import (
     SETTINGS_SNAPSHOT,
     WINDOW_FROM,
     WINDOW_TO,
+    article_records,
     configured_panel,
     generation_of,
     is_finished,
@@ -88,7 +89,7 @@ from syft_benchmark.runs.regrade import REGRADE_KEY
 
 # Bump on any change to what the payload holds or how it is computed: cached
 # rows of another version are recomputed on the next read.
-AGGREGATE_VERSION = 22
+AGGREGATE_VERSION = 23
 
 TRICK_GENERATOR = "unanswerable_property"
 
@@ -117,6 +118,9 @@ PENDING = Verdict.PENDING.value
 WEB_SOURCED = Verdict.WEB_SOURCED.value
 INCOMPLETE = Verdict.INCOMPLETE.value
 REMOVED_STATUSES = (PairStatus.REJECTED.value, PairStatus.RETIRED.value)
+# Taken out by the set (cap, freshness window, control share), not by a check:
+# such a question passed, it counts as kept.
+SET_REASONS = (StatusReason.ROTATION.value, StatusReason.CONTROL_SHARE.value)
 # A trick question answered from the web: in no rate.
 LEFT_OUT = "left_out"
 
@@ -452,6 +456,18 @@ def question_pairs(session: Session, job_ids: Sequence[str]) -> list[Any]:
     )
 
 
+def material_of(session: Session, qa_ids: Iterable[str]) -> dict[str, str]:
+    """Question -> its material type (``meta.material_type``); a question
+    whose article no call named is left out."""
+    ids = list(qa_ids)
+    if not ids:
+        return {}
+    rows = session.connection().execute(
+        select(QaPair.id, QaPair.meta[material.META].astext).where(QaPair.id.in_(ids))
+    )
+    return {qa: code for qa, code in rows if code}
+
+
 def _funnel(
     session: Session,
     job: Job,
@@ -582,6 +598,46 @@ def _tally(verdicts: Iterable[str | None]) -> dict[str, int]:
     }
 
 
+def _count_arms(
+    into: Counter[str],
+    alone: str | None,
+    with_: str | None,
+    raw_alone: str | None,
+    raw_with: str | None,
+) -> None:
+    """Add one asked question's two counted answers to a breakdown row."""
+    into["asked"] += 1
+    into["graded_alone"] += alone in OUTCOMES
+    into["graded_with"] += with_ in OUTCOMES
+    into["right_alone"] += alone == CORRECT
+    into["right_with"] += with_ == CORRECT
+    into["web_alone"] += raw_alone == WEB_SOURCED
+    into["web_with"] += raw_with == WEB_SOURCED
+
+
+def _arm_figures(counts: Counter[str]) -> dict[str, Any]:
+    """A breakdown row's figures: rates over the graded answers, the lift."""
+    r_alone = rate(counts["right_alone"], counts["graded_alone"])
+    r_with = rate(counts["right_with"], counts["graded_with"])
+    return {
+        "asked": counts["asked"],
+        "graded_alone": counts["graded_alone"],
+        "graded_with": counts["graded_with"],
+        "right_alone": counts["right_alone"],
+        "right_with": counts["right_with"],
+        "rate_alone": r_alone,
+        "rate_with": r_with,
+        "lift": lift(r_alone, r_with),
+        "web_alone": counts["web_alone"],
+        "web_with": counts["web_with"],
+    }
+
+
+def _material_order(code: str, size: int) -> tuple[bool, int, str]:
+    """Most first, the unnamed type last."""
+    return (code == material.UNKNOWN, -size, code)
+
+
 class Answer(NamedTuple):
     """One counted answer: the picked verdict and the rows it was picked from."""
 
@@ -613,12 +669,16 @@ def aggregate_core(
     errors: dict[str, str],
     *,
     origin: dict[AnswerKey, str] | None = None,
+    material_types: Mapping[str, str] | None = None,
 ) -> Core:
     """The figures over counted answers, one per ``AnswerKey``.
 
     ``origin``, for a combined run, names the member job each answer was
     counted from; the question index then carries it per model.
+    ``material_types`` (``material_of``) gives each model's breakdown by
+    material type; none named — no breakdown.
     """
+    types = material_types or {}
     generator_of = {qa: gen for qa, gen, *_ in pairs}
     trick_ids = {qa for qa, gen in generator_of.items() if gen == TRICK_GENERATOR}
     main_ids = [qa for qa, *_ in pairs if qa not in trick_ids]
@@ -705,44 +765,29 @@ def aggregate_core(
 
         groups = dict.fromkeys(GROUPS, 0)
         kinds: dict[str, Counter[str]] = defaultdict(Counter)
+        by_type: dict[str, Counter[str]] = defaultdict(Counter)
         for qa in asked_ids:
             g = group_of(alone[qa], with_[qa])
             if g:
                 groups[g] += 1
-            kind = kinds[generator_of[qa]]
-            kind["asked"] += 1
-            kind["graded_alone"] += alone[qa] in OUTCOMES
-            kind["graded_with"] += with_[qa] in OUTCOMES
-            kind["right_alone"] += alone[qa] == CORRECT
-            kind["right_with"] += with_[qa] == CORRECT
-            kind["web_alone"] += raw[(ALONE, qa)] == WEB_SOURCED
-            kind["web_with"] += raw[(WITH, qa)] == WEB_SOURCED
-        kind_rows: list[dict[str, Any]] = []
-        for generator, k in kinds.items():
-            r_alone = rate(k["right_alone"], k["graded_alone"])
-            r_with = rate(k["right_with"], k["graded_with"])
-            kind_rows.append(
-                {
-                    "generator": generator,
-                    "asked": k["asked"],
-                    "graded_alone": k["graded_alone"],
-                    "graded_with": k["graded_with"],
-                    "right_alone": k["right_alone"],
-                    "right_with": k["right_with"],
-                    "rate_alone": r_alone,
-                    "rate_with": r_with,
-                    "lift": lift(r_alone, r_with),
-                    "web_alone": k["web_alone"],
-                    "web_with": k["web_with"],
-                }
-            )
+            arms = (alone[qa], with_[qa], raw[(ALONE, qa)], raw[(WITH, qa)])
+            _count_arms(kinds[generator_of[qa]], *arms)
+            if types:
+                _count_arms(by_type[types.get(qa, material.UNKNOWN)], *arms)
+        kind_rows = [{"generator": gen, **_arm_figures(k)} for gen, k in kinds.items()]
         kind_rows.sort(key=lambda k: generator_order(k["generator"]))
+        type_rows = [
+            {"material_type": code, **_arm_figures(t)} for code, t in by_type.items()
+        ]
+        type_rows.sort(key=lambda t: _material_order(t["material_type"], t["asked"]))
 
         reports.append(
             {
                 **figures,
                 "tally": tally,
                 "kinds": kind_rows,
+                # By the article's material type; empty — no type was named.
+                "materials": type_rows,
                 "groups": groups,
                 "checks": _checks(
                     model,
@@ -823,6 +868,84 @@ def aggregate_core(
     )
 
 
+_POOLED = ("graded_alone", "graded_with", "right_alone", "right_with")
+
+
+def material_breakdown(
+    session: Session,
+    jobs: Sequence[Job],
+    core: Core,
+    material_types: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    """The run by material type: what the build made of each type and what
+    the data added on it, all models pooled.
+
+    Per type: ``articles`` in play and ``excluded`` of them (the jobs' article
+    records; None — none kept), questions ``written`` and ``kept`` — not
+    rejected by a check — with ``yield`` = kept / written (None — the jobs
+    wrote none), and the figures over the asked questions (``asked``, rates
+    and ``lift`` over every model's counted answers). Empty when no type was
+    named anywhere.
+    """
+    records = [r for job in jobs for r in article_records(job)]
+    articles = Counter(str(r.get(material.META) or material.UNKNOWN) for r in records)
+    excluded = Counter(
+        str(r.get(material.META) or material.UNKNOWN)
+        for r in records
+        if r.get("excluded")
+    )
+    written: Counter[str] = Counter()
+    kept: Counter[str] = Counter()
+    for status, reason, code in session.connection().execute(
+        select(
+            QaPair.status, QaPair.status_reason, QaPair.meta[material.META].astext
+        ).where(QaPair.job_id.in_([job.id for job in jobs]))
+    ):
+        key = code or material.UNKNOWN
+        written[key] += 1
+        kept[key] += status not in REMOVED_STATUSES or reason in SET_REASONS
+    named = {*articles, *written, *material_types.values()} - {material.UNKNOWN}
+    if not named:
+        return []
+
+    pooled: dict[str, Counter[str]] = defaultdict(Counter)
+    for report in core.reports:
+        for row in report.get("materials") or []:
+            pooled[row["material_type"]].update({k: row[k] for k in _POOLED})
+    asked = Counter(
+        material_types.get(qa, material.UNKNOWN) for qa in core.generator_of
+    )
+    rows: list[dict[str, Any]] = []
+    for code in {*articles, *written, *asked}:
+        p = pooled[code]
+        r_alone = rate(p["right_alone"], p["graded_alone"])
+        r_with = rate(p["right_with"], p["graded_with"])
+        rows.append(
+            {
+                "material_type": code,
+                "articles": articles[code] if records else None,
+                "excluded": excluded[code] if records else None,
+                "written": written[code] if written else None,
+                "kept": kept[code] if written else None,
+                "yield": rate(kept[code], written[code]) if written else None,
+                "asked": asked[code],
+                "graded_alone": p["graded_alone"],
+                "graded_with": p["graded_with"],
+                "right_alone": p["right_alone"],
+                "right_with": p["right_with"],
+                "rate_alone": r_alone,
+                "rate_with": r_with,
+                "lift": lift(r_alone, r_with),
+            }
+        )
+    rows.sort(
+        key=lambda r: _material_order(
+            r["material_type"], r["articles"] or r["written"] or r["asked"]
+        )
+    )
+    return rows
+
+
 def run_entry(
     job: Job,
     core: Core,
@@ -865,7 +988,10 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
         key: Answer(pick(answer_rows, panel), answer_rows)
         for key, answer_rows in group_answers(rows, answer_key).items()
     }
-    core = aggregate_core(pairs, answers, rows, run_params, errors)
+    types = material_of(session, [qa for qa, *_ in pairs])
+    core = aggregate_core(
+        pairs, answers, rows, run_params, errors, material_types=types
+    )
 
     window_days = window_days_of(job)
     articles = articles_of(
@@ -907,6 +1033,7 @@ def compute(session: Session, job: Job, *, configured: Panel = ()) -> dict[str, 
             len(core.trick_ids),
         ),
         "models": core.reports,
+        "materials": material_breakdown(session, [job], core, types),
         "judges": judges,
         "method": method,
         "questions": core.index,

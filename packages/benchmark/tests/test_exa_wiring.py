@@ -340,6 +340,30 @@ def test_the_answers_sheet_shows_the_exa_search() -> None:
     assert cell["Cost (USD)"] == 0.02
 
 
+@pytest.mark.parametrize(
+    ("call", "over"),
+    [
+        # The Exa API engine never searches past the cap: reaching it counts.
+        ({"web_search_max_calls": 2}, True),
+        ({"web_search_max_calls": 3}, False),
+        # Another engine: the provider's own over-cap flag.
+        ({"web_search": "plugin", "web_search_over_cap": True}, True),
+        ({"web_search": "plugin", "web_search_over_cap": False}, False),
+    ],
+)
+def test_the_over_search_cap_column_reads_the_engine(
+    call: dict[str, Any], over: bool
+) -> None:
+    audit = _exa_audit()
+    audit["call"] = {**audit["call"], "web_search_via": "function", **call}
+    result, run = _row(audit)
+    answer = export_xlsx._Answer(result, run, "abstractive", "Q?", ARTICLE)
+    first = export_xlsx._answer_rows([answer], ["judge"])[0]
+    cell = dict(zip((c.title for c in export_xlsx.ANSWER_COLS), first, strict=True))
+
+    assert cell["Over search cap"] is over
+
+
 def test_the_exa_cost_adds_up_across_combined_runs() -> None:
     members = [
         SimpleNamespace(params={"cost": {"total_usd": 1.0, "exa_usd": 0.25}}),

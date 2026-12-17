@@ -109,7 +109,7 @@ Answerable questions; control questions (abstentions and inventions, per
 control half, no accuracy and no LMI); abstention discrimination; price of
 context; the retrieval-hit cut; resistance to pressure; resistance to
 randomness with the "trust the accuracy" verdict against `consistency_floor`;
-corpus exposure; by item type; text similarity (when on); judge agreement;
+corpus exposure; by item type; by material type; text similarity (when on); judge agreement;
 cohort comparison ([03-dataset.md](03-dataset.md)); failed calls; answers
 without a verdict; the judges' names.
 
@@ -118,6 +118,18 @@ without a verdict; the judges' names.
 Accuracy per generator, worst first, answerable half only. Shows which skill
 fails (figures, connecting facts, explanations) where the summary gives one
 number.
+
+### By material type
+
+Per article material type ([02-generation.md](02-generation.md#the-pipeline)):
+the articles in play and how many an excluded type left out, questions
+written, kept (not rejected by a check; taken out by the set cap still
+counts) and the yield, then accuracy on its own and with data and the lift
+over the asked questions. The run's payload has it pooled over the models
+(`materials`) and per model (`models[].materials`); the Excel export lists
+both on its Material types sheet, and the results page shows them in the
+Details view. Questions with no named type are "not named"; a run where no
+type was named anywhere has no breakdown.
 
 ### Judge agreement
 

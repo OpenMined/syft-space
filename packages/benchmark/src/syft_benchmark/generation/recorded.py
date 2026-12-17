@@ -15,11 +15,24 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from syft_benchmark.llm import cost
+from syft_benchmark.llm.prompt_cache import cache_usage
 
 WRITER = "writer"
 PASSAGE_MARK = "⟦passage⟧"
+# The input tokens of a call, of them read from and written to the provider's
+# prompt cache (``prompt_cache.cache_usage``).
+TOKENS = ("input_tokens", "cached_input_tokens", "cache_write_tokens")
 # The texts that sit on one pair of a call.
-_FULL = ("model", "system", "user", "reply", "passage", "cost_usd", "latency_s")
+_FULL = (
+    "model",
+    "system",
+    "user",
+    "reply",
+    "passage",
+    "cost_usd",
+    "latency_s",
+    *TOKENS,
+)
 
 
 class RecordedPair(Protocol):
@@ -47,6 +60,7 @@ def new_call(
         "reply": reply,
         "passage": passage,
         **cost.spent(usage),
+        **cache_usage(dict(usage)),
     }
 
 
@@ -72,11 +86,13 @@ def writer_meta(call: dict[str, Any], context: str) -> dict[str, Any]:
 
 
 def masked_user(user: str, passage: str) -> str:
-    """``user`` with its one copy of ``passage`` replaced by ``PASSAGE_MARK``;
-    unchanged when the passage is not in it exactly once."""
-    if passage and user.count(passage) == 1:
-        return user.replace(passage, PASSAGE_MARK)
-    return user
+    """``user`` with its last copy of ``passage`` (the fragment, after the
+    whole story that also holds it) replaced by ``PASSAGE_MARK``; unchanged
+    when the passage is not in it or the mark already is."""
+    if not passage or passage not in user or PASSAGE_MARK in user:
+        return user
+    head, _, tail = user.rpartition(passage)
+    return f"{head}{PASSAGE_MARK}{tail}"
 
 
 def writer_calls(pairs: Iterable[RecordedPair]) -> dict[str, dict[str, Any]]:
@@ -100,6 +116,7 @@ def writer_calls(pairs: Iterable[RecordedPair]) -> dict[str, dict[str, Any]]:
             "passage": passage,
             "cost_usd": writer.get("cost_usd"),
             "latency_s": writer.get("latency_s"),
+            **{key: writer.get(key) for key in TOKENS},
         }
     return out
 
