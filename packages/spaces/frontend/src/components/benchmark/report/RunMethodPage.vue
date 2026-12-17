@@ -122,6 +122,14 @@
         />
       </section>
 
+      <section v-if="details && materials.length" class="space-y-2.5" data-testid="run-materials">
+        <h2 class="text-base font-semibold">By material type</h2>
+        <p class="text-muted-foreground">
+          Questions and right answers by the article’s type, all models together.
+        </p>
+        <MaterialTypesTable :rows="materials" build />
+      </section>
+
       <section class="space-y-2.5">
         <h2 class="text-base font-semibold">4. How each model was asked</h2>
         <p class="text-muted-foreground">
@@ -185,10 +193,12 @@ import { kindDescription, kindLabel } from '../kinds'
 import { sortKinds } from '../questionOrder'
 import GeneratorDialog from './details/GeneratorDialog.vue'
 import KindBuildValue from './details/KindBuildValue.vue'
+import MaterialTypesTable from './details/MaterialTypesTable.vue'
 import { useDetails } from './details/useDetails'
 import { useRun } from './context'
 import { count, DASH, day as dayOf, utcStamp, windowWords } from './figures'
 import { INCOMPLETE_TIP, WEB_SOURCED_TIP, verdictLabel, verdictTone } from './labels'
+import { materialRows } from './materialTypes'
 import {
   hasIncomplete,
   hasWebSourced,
@@ -275,6 +285,8 @@ const kinds = computed(() => {
     build: details.value ? buildOf(generator) : null,
   }))
 })
+
+const materials = computed(() => materialRows(data.value?.materials))
 
 const checksText = computed(() => {
   const method = data.value?.method

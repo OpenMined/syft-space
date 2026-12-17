@@ -297,7 +297,7 @@ def _filled_sentence(question: str, answer: str) -> str:
 
 
 # What a fill-in's writer adds in square brackets ("Prabowo [Subianto,
-# Indonesia's president]"), often from the rest of the story.
+# Indonesia's president]"), often from the whole story.
 _ADDED = re.compile(r"\s*\[[^\[\]]*\]")
 
 

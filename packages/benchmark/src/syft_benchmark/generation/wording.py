@@ -43,15 +43,15 @@ NAMING_RULE = (
     "build nothing on it."
 )
 
-# A chunk-scope writer also sees the rest of its article
+# A chunk-scope writer also sees its whole article, before the fragment
 # (``generators.user_prompt``); the pair's context stays the fragment.
 WHOLE_STORY_RULE = (
-    'The text under "The rest of the story" is context only: build every '
-    "question, statement, option and answer on the fragment alone. Take from "
-    "the rest of the story what the fragment leaves out of its names: a full "
-    "name and role, what an abbreviation stands for, an event's date and "
-    "competition or body. Use it also to tell the news this story reports "
-    "from the background it recalls."
+    'The text under "The whole story" is context only: build every '
+    "question, statement, option and answer on the fragment alone, which is "
+    "one part of it. Take from the whole story what the fragment leaves out "
+    "of its names: a full name and role, what an abbreviation stands for, an "
+    "event's date and competition or body. Use it also to tell the news this "
+    "story reports from the background it recalls."
 )
 
 # Fill-ins copy a sentence verbatim, so a relative time cannot be rewritten.

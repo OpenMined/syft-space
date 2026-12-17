@@ -37,12 +37,27 @@ question, and the typical failure is an invention assembled from real quotes.
 
 - **Scope** is what the model is fed: one chunk (first 6000 chars) or the
   whole document (first 12000 chars). A chunk-scope writer also gets "The
-  rest of the story" (the other chunks, first 12000 chars) after the
-  fragment: it builds every question on the fragment and takes from the rest
-  only full names and roles, what an abbreviation stands for and an event's
-  date and competition or body, and uses it to tell the story's news from
+  whole story" (the whole document, first 12000 chars) before the fragment:
+  it builds every question on the fragment and takes from the story only
+  full names and roles, what an abbreviation stands for and an event's date
+  and competition or body, and uses it to tell the story's news from
   background. The pair's `context`, grounding and gold evidence stay the
   fragment's.
+- **Prompt order and caching.** Every call on one article repeats its
+  story, so the prompt runs from what is shared to what is not: the kind's
+  system prompt, then the header, the whole story, its weekday note and the
+  material rule, then the section, the fragment and the count, last. OpenAI,
+  DeepSeek, Gemini and most others cache a repeated prefix by themselves. An
+  Anthropic model through OpenRouter caches only at a `cache_control` marker:
+  with `writer_prompt_cache` on, the end of the system prompt and the end of
+  the story are marked (5-minute entries; a write costs 1.25× the input
+  price, a read 0.1×, 0.05× on Claude Opus 5.5), and so are the quality
+  check's article and the material type call's system prompt. The cost is
+  OpenRouter's `usage.cost`, which already counts the discount; each writer
+  and quality check call keeps `input_tokens`, `cached_input_tokens` and
+  `cache_write_tokens` (`meta.writer`, `meta.quality_check`). The system
+  prompt is read back on nearly every call of a kind; the story only when
+  the same kind writes from the same article again within the 5 minutes.
 - **Judging** — see [05-judging.md](05-judging.md). A matched letter or span
   needs no judge model; behaviour is read by a judge.
 - All ten are on by default; turn generators off with `disabled_generators`.
@@ -647,6 +662,7 @@ model", and `evaluate`/`freeze` report that no question passed.
 | `pairs_per_chunk` | `2` | Items asked for per unit |
 | `min_chunk_chars` | `400` | Shorter chunks are not used |
 | `answer_coverage_threshold` | `0.6` | Content-word coverage for grounding |
+| `writer_prompt_cache` | `true` | Mark the writer's, the quality check's and the material type call's repeated prompt parts for the provider's cache, where the model needs markers (Anthropic through OpenRouter) |
 | `quality_check` | `true` | The quality check: one call per unit |
 | `quality_check_model` | empty | Its model, at the writer's address; empty — the writer model |
 | `material_type_check` | `true` | Name each article's material type before writing; off — only the saver's `kind: opinion` hint |

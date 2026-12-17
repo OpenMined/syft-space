@@ -431,6 +431,90 @@ def test_the_funnel_counts_only_what_never_took_part(
     assert funnel["written"] is None and funnel["removed_total"] is None
 
 
+def test_the_run_by_material_type(client: TestClient, clean: Any) -> None:
+    auth = console_auth(client, KEY)
+    seed = Seed()
+    news, column = {"material_type": "news"}, {"material_type": "column"}
+    seed.pair("n1", job_id=JOB, meta=news)
+    seed.pair("n2", job_id=JOB, meta=news)
+    # Rejected by a check: written, not kept.
+    seed.pair(
+        "n3",
+        job_id=JOB,
+        meta=news,
+        status=PairStatus.REJECTED.value,
+        status_reason=StatusReason.QUALITY.value,
+    )
+    # Taken out by the set cap: it passed, so it is kept.
+    seed.pair(
+        "n4",
+        job_id=JOB,
+        meta=news,
+        status=PairStatus.REJECTED.value,
+        status_reason=StatusReason.ROTATION.value,
+    )
+    seed.pair("c1", job_id=JOB, meta=column)
+    # No type named: counted under "unknown".
+    seed.pair("u1", job_id=JOB)
+    for qa, alone, with_ in (
+        ("n1", "abstain", "correct"),
+        ("n2", "correct", "correct"),
+        ("c1", "correct", "hallucinate"),
+        ("u1", "abstain", "abstain"),
+    ):
+        seed.answer(qa, M1, "alone", alone)
+        seed.answer(qa, M1, "with", with_)
+    seed.answer("n1", M2, "alone", "abstain")
+    seed.answer("n1", M2, "with", "correct")
+    articles = [
+        {"doc_id": "a", "material_type": "news", "excluded": False},
+        {"doc_id": "b", "material_type": "news", "excluded": False},
+        {"doc_id": "c", "material_type": "column", "excluded": False},
+        {"doc_id": "d", "material_type": "guide", "excluded": True},
+    ]
+    seed.save(params={job_params.ARTICLES: articles})
+
+    report = _report(client, auth)
+    by_type = {r["material_type"]: r for r in report["materials"]}
+    assert [r["material_type"] for r in report["materials"]] == [
+        "news",
+        "column",
+        "guide",
+        "unknown",
+    ]
+    news_row = by_type["news"]
+    assert (news_row["articles"], news_row["excluded"]) == (2, 0)
+    assert (news_row["written"], news_row["kept"], news_row["yield"]) == (4, 3, 0.75)
+    # Both models pooled: 3 of 3 right with the data, 1 of 3 on their own.
+    assert news_row["asked"] == 2
+    assert (news_row["rate_alone"], news_row["rate_with"]) == (0.3333, 1.0)
+    assert news_row["lift"] == 67
+    assert by_type["column"]["lift"] == -100
+    assert by_type["guide"]["excluded"] == 1
+    assert by_type["guide"]["written"] == 0 and by_type["guide"]["asked"] == 0
+    assert by_type["unknown"]["articles"] == 0
+    assert by_type["unknown"]["asked"] == 1
+
+    m1 = {r["material_type"]: r for r in _model(report, M1)["materials"]}
+    assert list(m1) == ["news", "column", "unknown"]
+    assert (m1["news"]["asked"], m1["news"]["lift"]) == (2, 50)
+    assert _model(report, M2)["materials"][0]["material_type"] == "news"
+
+
+def test_a_run_without_material_types_has_no_breakdown(
+    client: TestClient, clean: Any
+) -> None:
+    auth = console_auth(client, KEY)
+    seed = Seed()
+    seed.pair("q1", job_id=JOB)
+    seed.answer("q1", M1, "with", "correct")
+    seed.save()
+
+    report = _report(client, auth)
+    assert report["materials"] == []
+    assert _model(report, M1)["materials"] == []
+
+
 def test_groups_counts_and_paging(client: TestClient, clean: Any) -> None:
     auth = console_auth(client, KEY)
     seed = Seed()

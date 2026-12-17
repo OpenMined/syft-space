@@ -25,6 +25,7 @@ from syft_benchmark.llm.web_search import (
     search_count_of,
     search_engine_of,
     search_exclusion_of,
+    search_limit_reached_of,
     search_over_cap_of,
     unused_reason,
 )
@@ -381,6 +382,9 @@ def _arm(
         # web_search_max_calls; None — not reported, or no cap was set.
         "searches": search_count_of(audit),
         "search_over_cap": search_over_cap_of(audit),
+        # The Exa API engine only: the answer spent its searches and the model
+        # was told to answer without more; None — another engine.
+        "search_limit_reached": search_limit_reached_of(audit),
         "web_search_unused": bool(audit.get("web_search_unused")),
         "web_search_unused_reason": _unused_reason(audit, counted.answer),
         # A control answer's outcome; None under an owner override.

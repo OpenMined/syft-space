@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { computed, defineComponent, h, ref } from 'vue'
+import { afterEach, describe, expect, it } from 'vitest'
+import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import type { BenchmarkRunReport } from '@/api/types'
 import ModelPage from '@/components/benchmark/report/ModelPage.vue'
 import { provideRun, type RunContext } from '@/components/benchmark/report/context'
+import { useDetails } from '@/components/benchmark/report/details/useDetails'
 import { hintText } from './hint'
 import { modelReport, OPUS, runReport } from './reportFixtures'
 
@@ -26,6 +27,10 @@ function mountPage(data: BenchmarkRunReport, model: string) {
 }
 
 describe('ModelPage', () => {
+  afterEach(() => {
+    useDetails().value = false
+  })
+
   it('shows the title, subtitle and the three stats', () => {
     const wrapper = mountPage(runReport(), OPUS)
     expect(wrapper.get('h1').text()).toBe('Claude Opus 4.8')
@@ -164,6 +169,39 @@ describe('ModelPage', () => {
     expect(await hintText(row.get('[data-testid="kind-with-counted"]'))).toBe(
       '7 right of 8 counted; the others are left out',
     )
+  })
+
+  it('shows its figures by material type in the details view', async () => {
+    const figures = {
+      asked: 8,
+      graded_alone: 8,
+      graded_with: 8,
+      right_alone: 2,
+      right_with: 6,
+      rate_alone: 0.25,
+      rate_with: 0.75,
+      lift: 50,
+    }
+    const report = runReport({
+      models: [
+        modelReport(OPUS, {
+          materials: [
+            { material_type: 'review', ...figures },
+            { material_type: 'unknown', ...figures, lift: -10 },
+          ],
+        }),
+      ],
+    })
+    const wrapper = mountPage(report, OPUS)
+    expect(wrapper.find('[data-testid="model-materials"]').exists()).toBe(false)
+    useDetails().value = true
+    await nextTick()
+    const rows = wrapper.findAll('[data-testid="material-row"]')
+    expect(rows.map((r) => r.findAll('td').map((c) => c.text()))).toEqual([
+      ['Review', '8', '25%', '75%', '+50'],
+      ['Not named', '8', '25%', '75%', '−10'],
+    ])
+    expect(wrapper.find('[data-testid="material-yield"]').exists()).toBe(false)
   })
 
   it('links to the questions and the checks of this model', () => {

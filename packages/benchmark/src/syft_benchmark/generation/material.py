@@ -257,6 +257,7 @@ def name_one(doc: Document, conf: Settings, provider: Provider) -> Typed:
             max_tokens=_MAX_TOKENS + _HEADROOM,
             settings=conf,
             role=cost.WRITER,
+            prompt_cache=conf.writer_prompt_cache,
         )
         spent = cost.spent(usage).get("cost_usd")
         code, why = parse(raw)

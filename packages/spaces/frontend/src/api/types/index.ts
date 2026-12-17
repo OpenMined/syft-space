@@ -1295,6 +1295,34 @@ export interface BenchmarkKindFigures {
   lift: number | null
 }
 
+/** One model's figures on the questions of one article material type. */
+export interface BenchmarkMaterialFigures {
+  /** A material type code (`news`, `column`, ...); `unknown` — no type was named. */
+  material_type: string
+  asked: number
+  graded_alone: number
+  graded_with: number
+  right_alone: number
+  right_with: number
+  rate_alone: number | null
+  rate_with: number | null
+  lift: number | null
+}
+
+/** The run on one material type: what the build made of it, and every model pooled. */
+export interface BenchmarkMaterialRow extends BenchmarkMaterialFigures {
+  /** Articles in play of this type; null — the run kept no article records. */
+  articles: number | null
+  /** Of `articles`, left out by the run's excluded types. */
+  excluded: number | null
+  /** Questions written; null — the run wrote none. */
+  written: number | null
+  /** Written and not rejected by a check. */
+  kept: number | null
+  /** kept / written. */
+  yield: number | null
+}
+
 export interface BenchmarkRunChecks {
   challenged: number
   denial_limit: number | null
@@ -1326,6 +1354,8 @@ export interface BenchmarkModelReport extends BenchmarkModelFigures {
   tally: { alone: BenchmarkTally; with: BenchmarkTally }
   /** In generator registry order. */
   kinds: BenchmarkKindFigures[]
+  /** By material type, most asked first; empty or absent — no type was named. */
+  materials?: BenchmarkMaterialFigures[]
   groups: Record<BenchmarkQuestionGroup, number>
   checks: BenchmarkRunChecks
 }
@@ -1485,6 +1515,8 @@ export interface BenchmarkRunReport {
   run: BenchmarkRunSummary
   funnel: BenchmarkRunFunnel
   models: BenchmarkModelReport[]
+  /** By material type; empty or absent — no type was named. */
+  materials?: BenchmarkMaterialRow[]
   /** Primary first. */
   judges: string[]
   method: BenchmarkRunMethod

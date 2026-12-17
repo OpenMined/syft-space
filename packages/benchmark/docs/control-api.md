@@ -206,7 +206,7 @@ Run reports, under `/console/report`:
 | `GET /runs/{job}/questions/{qa}` | One question in full |
 | `GET /runs/{job}/questions/{qa}/fragments` | The passages sent with the arm C answer |
 | `GET /runs/{job}/summary.docx` | The run's summary document: figures only |
-| `GET /runs/{job}/export.xlsx` | Everything in the run, full texts: sheets Run, Generated, Rejected, Kept, Writer calls (the writer-call log: dropped drafts, failed calls), Filter, Answers, Judging, Timing |
+| `GET /runs/{job}/export.xlsx` | Everything in the run, full texts: sheets Run, Material types (results and yield by article type), Generated, Rejected, Kept, Writer calls (the writer-call log: dropped drafts, failed calls), Filter, Answers, Judging, Timing |
 
 ### Combined runs
 

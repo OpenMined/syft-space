@@ -76,6 +76,7 @@ GROUPS: dict[str, FieldGroup] = {
     "entity_check": FieldGroup.DATASET,
     "quality_check": FieldGroup.DATASET,
     "quality_check_model": FieldGroup.DATASET,
+    "writer_prompt_cache": FieldGroup.DATASET,
     "material_type_check": FieldGroup.DATASET,
     "material_type_model": FieldGroup.DATASET,
     "web_search_judge": FieldGroup.JUDGING,

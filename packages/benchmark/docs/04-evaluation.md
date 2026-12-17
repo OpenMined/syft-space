@@ -359,7 +359,9 @@ goes as `max_tool_calls` (and `max_uses` for Anthropic's native search), which
 a provider may not keep: an answer whose reported searches
 (`web_search_requests`) are more than the cap is flagged
 (`call.web_search_over_cap`), counted per model in the job's `message`, and
-marked in the report and the export.
+marked in the report and the export. The `exa` engine never searches past the
+cap; for it the export's "Over search cap" column says the answer reached the
+cap and was told to answer without more.
 
 **Excluded domains.** `web_search_excluded_domains` keeps a source out of
 reach, so a model cannot just read the article a question was written from

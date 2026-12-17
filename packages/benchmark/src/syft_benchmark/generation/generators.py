@@ -141,10 +141,11 @@ class Generator:
         single_item: The reply is one JSON object holding one item per unit,
             not an array of ``n`` items. Such an item is long, so its call
             starts from the shared answer ceiling
-        whole_story: A chunk-scope writer also sees the rest of the document:
-            names, expansions and event dates the fragment leaves out, and
-            what the article states elsewhere. Questions are still built on
-            the fragment, which stays the pair's context
+        whole_story: A chunk-scope writer also sees the whole document,
+            before the fragment (``user_prompt_parts``): names, expansions and
+            event dates the fragment leaves out, and what the article states
+            elsewhere. Questions are still built on the fragment, which stays
+            the pair's context
     """
 
     key: str
@@ -192,12 +193,19 @@ def writer_passage(doc: Document, chunk: Chunk | None) -> str:
     return article_text.clean(chunk.text)[:MAX_FRAGMENT_CHARS]
 
 
-def wrong_weekdays(doc: Document, text: str) -> list[str]:
+def _mismatches(doc: Document, text: str) -> list[weekdays.Mismatch]:
+    """The dates in ``text`` whose weekday the calendar contradicts, once each."""
+    published = doc.published_at.date() if doc.published_at else None
+    return list(dict.fromkeys(weekdays.mismatches(text, published)))
+
+
+def wrong_weekdays(doc: Document, text: str, shown: str = "") -> list[str]:
     """The note on the dates in ``text`` whose weekday the calendar
     contradicts: the writer builds nothing on them (``weekdays.WRONG_WEEKDAY``
-    would drop it); empty — none."""
-    published = doc.published_at.date() if doc.published_at else None
-    found = list(dict.fromkeys(weekdays.mismatches(text, published)))
+    would drop it); empty — none. Dates the note on ``shown`` already lists
+    are left out."""
+    listed_before = set(_mismatches(doc, shown)) if shown else set()
+    found = [m for m in _mismatches(doc, text) if m not in listed_before]
     if not found:
         return []
     listed = [f'- "{m.written}" (the calendar: {m.actual})' for m in found]
@@ -219,29 +227,49 @@ def document_prompt(doc: Document, tasks: int) -> str:
     return f'{header}\n\nText:\n"""\n{text}\n"""\n{note}\nGenerate {tasks}.'
 
 
-def rest_of_story(doc: Document, chunk: Chunk) -> str:
-    """The document without ``chunk``, cleaned and cut at the document limit."""
-    rest = "\n\n".join(c.text for c in doc.chunks if c.chunk_id != chunk.chunk_id)
-    return article_text.clean(rest)[:MAX_DOCUMENT_CHARS]
+def story_prompt(doc: Document) -> str:
+    """The part of a whole-story writer prompt every call on ``doc`` shares,
+    whatever the kind or the passage: the header, the whole document (cleaned,
+    cut at the document limit), the weekday note on it and the material
+    rule. It comes first, so a provider's prompt cache can serve it to the
+    article's next call; it ends with a newline."""
+    story = writer_passage(doc, None)
+    lines = [*document_header(doc), "", "The whole story:", '"""', story, '"""']
+    lines += wrong_weekdays(doc, story)
+    lines += material.writer_rule(doc)
+    return "\n".join(lines) + "\n"
+
+
+def user_prompt_parts(
+    doc: Document, chunk: Chunk, pairs: int, *, whole_story: bool = False
+) -> tuple[str, str]:
+    """The writer prompt for a chunk as (shared, own): the part other calls
+    on the same article repeat, and this call's own part. With
+    ``whole_story`` the shared part is ``story_prompt`` and the own part the
+    section, the fragment and the count, last; without it nothing is shared.
+    Joined, they are ``user_prompt``."""
+    passage = writer_passage(doc, chunk)
+    section = [f"Section: {chunk.headings}"] if chunk.headings else []
+    fragment = ["Fragment:", '"""', passage, '"""']
+    count = ["", f"Generate exactly {pairs} pairs."]
+    if not whole_story:
+        lines = [*document_header(doc), *section, "", *fragment]
+        lines += wrong_weekdays(doc, passage)
+        lines += material.writer_rule(doc)
+        return "", "\n".join([*lines, *count])
+    shared = story_prompt(doc)
+    own = ["", *section, *fragment]
+    # A date of the fragment the cut story left out still gets its note.
+    own += wrong_weekdays(doc, passage, shown=writer_passage(doc, None))
+    return shared, "\n".join([*own, *count])
 
 
 def user_prompt(
     doc: Document, chunk: Chunk, pairs: int, *, whole_story: bool = False
 ) -> str:
     """The chunk and how many pairs are wanted from it; with ``whole_story``
-    the rest of the document after it."""
-    lines = document_header(doc)
-    if chunk.headings:
-        lines.append(f"Section: {chunk.headings}")
-    passage = writer_passage(doc, chunk)
-    lines += ["", "Fragment:", '"""', passage, '"""']
-    rest = rest_of_story(doc, chunk) if whole_story else ""
-    if rest:
-        lines += ["", "The rest of the story:", '"""', rest, '"""']
-    lines += wrong_weekdays(doc, f"{passage}\n\n{rest}")
-    lines += material.writer_rule(doc)
-    lines += ["", f"Generate exactly {pairs} pairs."]
-    return "\n".join(lines)
+    the whole document before it (``user_prompt_parts``)."""
+    return "".join(user_prompt_parts(doc, chunk, pairs, whole_story=whole_story))
 
 
 def _clean_qa(

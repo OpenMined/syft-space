@@ -33,6 +33,7 @@ from syft_benchmark.generation.generators import (
 )
 from syft_benchmark.generation.pair import Pair
 from syft_benchmark.llm import LLMError, Provider, cost, parse_json_list
+from syft_benchmark.llm.prompt_cache import cache_usage
 from syft_benchmark.sources import Chunk, Document
 
 # ``meta`` key of a pair's check record.
@@ -228,16 +229,24 @@ def article(doc: Document, chunk: Chunk | None) -> str:
     return text
 
 
+def article_prompt(doc: Document, chunk: Chunk | None, language: str | None) -> str:
+    """The start of the check's prompt: the header and the article. The
+    checks of one article's units repeat it, so a provider's prompt cache
+    can serve it."""
+    lines = document_header(doc)
+    if language in LANGUAGE_NAMES:
+        lines.append(f"Language: {LANGUAGE_NAMES[language]}")
+    return "\n".join(lines) + f'\n\nArticle:\n"""\n{article(doc, chunk)}\n"""\n\n'
+
+
 def user_prompt(
     doc: Document,
     chunk: Chunk | None,
     questions: list[tuple[str, Pair]],
     language: str | None,
 ) -> str:
-    """The article and the numbered questions, each with its checks."""
-    lines = document_header(doc)
-    if language in LANGUAGE_NAMES:
-        lines.append(f"Language: {LANGUAGE_NAMES[language]}")
+    """The article (``article_prompt``) and the numbered questions, each with
+    its checks."""
     body: list[str] = []
     for i, (key, pair) in enumerate(questions, start=1):
         checks = CHECKS.get(key, _EVERY)
@@ -246,11 +255,7 @@ def user_prompt(
             item.append(f"{_ANSWER_LABELS.get(key, 'Answer')}: {pair.answer}")
         body.append("\n".join(item))
     questions_text = "\n\n".join(body)
-    return (
-        "\n".join(lines)
-        + f'\n\nArticle:\n"""\n{article(doc, chunk)}\n"""\n\n'
-        + f"Questions:\n\n{questions_text}"
-    )
+    return article_prompt(doc, chunk, language) + f"Questions:\n\n{questions_text}"
 
 
 def parse(raw: str, asked: list[tuple[str, ...]]) -> dict[int, Verdict]:
@@ -353,6 +358,8 @@ def screen(
                 max_tokens=TOKENS_PER_QUESTION * len(order) + headroom,
                 settings=conf,
                 role=cost.WRITER,
+                prompt_cache=conf.writer_prompt_cache,
+                cache_prefix=article_prompt(doc, chunk, language),
             )
         call = {
             "call": uuid.uuid4().hex,
@@ -361,6 +368,7 @@ def screen(
             "user": user,
             "reply": raw,
             **cost.spent(usage),
+            **cache_usage(usage),
         }
         verdicts = parse(raw, asked)
     except LLMError as exc:

@@ -161,7 +161,8 @@ def test_a_call_that_dropped_drafts_is_kept_with_them(
     assert sorted(texts, key=bool) == ["", first["system"]]
     assert first["system"] == second["system"] != ""
     assert first["user"].count(recorded.PASSAGE_MARK) == 1
-    assert first["passage"] not in first["user"]
+    # The fragment is marked; the whole story before it still holds the text.
+    assert first["user"].count(first["passage"]) <= 1
     assert first["passage"].startswith("The council restored the lighthouse.")
     assert first["reply"] == '[{"x": 1}]'
     assert (first["cost_usd"], first["latency_s"]) == (0.02, 1.5)

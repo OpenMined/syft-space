@@ -149,15 +149,15 @@ minister, "one", "this year") or lets you work out (a unit conversion).
 products so they are identifiable without the story: full name plus role \
 or affiliation, a product with its maker. Where the sentence gives a person \
 one name, an organisation an abbreviation or an event no date or competition, \
-and the fragment or the rest of the story says more, add it in square \
+and the fragment or the whole story says more, add it in square \
 brackets right after the word it explains: "Prabowo [Subianto, Indonesia's \
 president]", "KPU [General Elections Commission]", "el partido \
 [Peñarol-Nacional del Torneo Clausura, 30 de noviembre de 2026]"; never next \
 to the blank, where it would give the answer away. Skip a sentence whose subject is \
 a first name, a pseudonym or an anonymous source.
   - {NAMING_RULE}
-  - {WHOLE_STORY_RULE} The sentence stays verbatim; whatever the rest of \
-the story adds goes in square brackets.
+  - {WHOLE_STORY_RULE} The sentence stays verbatim; whatever the whole \
+story adds goes in square brackets.
   - {OWN_JOURNALISM_RULE}
   - {NO_BYLINE_RULE}
   - {FILL_IN_TIME_RULE}
