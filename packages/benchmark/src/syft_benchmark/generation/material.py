@@ -10,8 +10,8 @@ newsroom, a digest, a wire reprint, satire. What it is for:
   from at all (nothing is excluded by default);
 - columns and reviews (``ATTRIBUTED``): the writer is told to ask only about
   the facts and figures the author reports, attributed to the piece
-  (``writer_rule``), and the control kinds — false premises and unanswerable
-  properties — are not built on them (``allows``);
+  (``writer_rule``), and neither the control kinds — false premises and
+  unanswerable properties — nor the fill-ins are built on them (``allows``);
 - the report: the type is kept on every question (``meta.material_type``) and
   on the run's article records, so results can be read by type.
 
@@ -77,6 +77,12 @@ ATTRIBUTED = frozenset({MaterialType.COLUMN.value, MaterialType.REVIEW.value})
 # property on someone's opinion is a trick question about the author.
 NO_CONTROL_ON = ATTRIBUTED
 CONTROL_KINDS = frozenset({"false_premise", "unanswerable_property"})
+# Nor the fill-ins: the attribution the rule asks for turns a blanked
+# sentence of a column or a review into a quote.
+NO_FILL_IN_ON = ATTRIBUTED
+FILL_IN_KINDS = frozenset(
+    {"named_entity_masking", "numeric_masking", "temporal_masking"}
+)
 
 # What the call reads of the article: its start, and its end where it is
 # longer (an agency line or "originally published in" sits there).
@@ -325,9 +331,11 @@ def excluded(doc: Document, types: Iterable[str]) -> bool:
 
 
 def allows(kind: str, doc: Document) -> bool:
-    """Whether a kind is built on this document: no control kind on a column
-    or a review."""
-    return not (kind in CONTROL_KINDS and doc.material_type in NO_CONTROL_ON)
+    """Whether a kind is built on this document: no control kind and no
+    fill-in on a column or a review."""
+    if kind in CONTROL_KINDS and doc.material_type in NO_CONTROL_ON:
+        return False
+    return not (kind in FILL_IN_KINDS and doc.material_type in NO_FILL_IN_ON)
 
 
 def counts(records: Iterable[Mapping[str, Any]]) -> dict[str, int]:

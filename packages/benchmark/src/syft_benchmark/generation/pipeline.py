@@ -171,6 +171,9 @@ class KindStats:
     failed_units: int = 0
     # Written by the top-up rounds, on top of the budget.
     topped_up: int = 0
+    # Articles in the window the kind is not built on: columns and reviews
+    # (``material.allows``).
+    articles_skipped: int = 0
     dropped: dict[str, int] = field(default_factory=dict)
     stopped: str = ""
 
@@ -188,6 +191,7 @@ class KindStats:
             "units_read": self.units_read,
             "failed_units": self.failed_units,
             "topped_up": self.topped_up,
+            "articles_skipped": self.articles_skipped,
             "dropped": dict(self.dropped),
             "stopped": self.stopped,
         }
@@ -996,8 +1000,22 @@ def _queues(
         """The shuffled documents, rotated to this queue's starting point."""
         at = keys.index(key) * len(shuffled) // max(1, len(keys))
         rotated = shuffled[at:] + shuffled[:at]
-        # No control kind on a column or a review (material.allows).
+        # No control kind and no fill-in on a column or a review
+        # (material.allows): skipped without a writer call.
         return [doc for doc in rotated if material.allows(key, doc)]
+
+    for key in dict.fromkeys([*extractive, *(spec.key for spec in specs)]):
+        n = sum(not material.allows(key, doc) for doc in documents)
+        if not n:
+            continue
+        if key in report.kinds:
+            report.kinds[key].articles_skipped = n
+        if key in extractive[1:]:
+            continue  # the masking kinds share one queue and one note
+        report.notes.append(
+            f"{'masking' if key in extractive else key}: {n} column/review "
+            f"article(s) skipped (not built on that material type)"
+        )
 
     def picked(
         key: str, processed: set[str], reserved: bool
@@ -1271,18 +1289,32 @@ class _Build:
         self.entity_memory = entities.Memory()
         # The stored questions new ones are compared with for repeated facts.
         self.ledger = repeats.Ledger(space.key, cohort, conf)
-        # Questions asked of the writer per article, units in flight included
-        # (``article_cap``); a failed call gives its share back.
+        # Questions taken from each article against its cap (``article_cap``):
+        # those written, plus the share of every unit in flight. A unit's share
+        # is held while it runs, so parallel units cannot overshoot, and what
+        # it did not write is given back when it settles (``_give_back``).
         self.asked: dict[str, int] = {}
+        # Of ``asked``, the shares of the units in flight, per article.
+        self.in_flight: dict[str, int] = {}
         # Each article's cap (``article_cap``); an article not listed is
         # capped at ``max_questions_per_article``.
         self.article_caps = article_caps or {}
 
     def _room(self, doc_id: str) -> int | None:
-        """Questions the writer may still be asked for from this article;
-        None — no per-article cap."""
+        """Questions the writer may still be asked for from this article:
+        its cap less the questions written and the units in flight; None —
+        no per-article cap."""
         cap = self.article_caps.get(doc_id, self.conf.max_questions_per_article or None)
         return cap - self.asked.get(doc_id, 0) if cap is not None else None
+
+    def _give_back(self, unit: _Unit, written: int) -> None:
+        """Settle a unit's share of its article's cap: what it was asked for
+        is replaced by what it wrote (nothing, for a failed call)."""
+        queue, doc, _, keys = unit
+        if doc.doc_id in self.asked:
+            share = queue.per_unit * len(keys)
+            self.asked[doc.doc_id] -= share - written
+            self.in_flight[doc.doc_id] -= share
 
     def _has_room(self, queue: _Queue) -> bool:
         """Whether a unit left in the queue, or its reserve, has an article
@@ -1449,8 +1481,7 @@ class _Build:
         if outcome.error:
             report.failures += 1
             queue.streak += 1
-            if doc.doc_id in self.asked:
-                self.asked[doc.doc_id] -= queue.per_unit * len(keys)
+            self._give_back(unit, 0)
             if queue.spec is not None:
                 report.failure_sample = (
                     report.failure_sample or f"{queue.label}: {outcome.error}"
@@ -1505,6 +1536,9 @@ class _Build:
                 for row in rows:
                     self._check_pool.submit(_checked, self.screening, row)
         keep({key: drafts for key, drafts in lost.items() if drafts})
+        # The article's cap counts the questions written, not those asked
+        # for: drafts dropped as written leave room for other units.
+        self._give_back(unit, report.pairs_made - before)
         _mark_processed(
             self.space.key,
             queue.marker,
@@ -1530,7 +1564,9 @@ class _Build:
         if not keys:
             return None
         # Units whose article has had its questions are passed over and left
-        # unparsed; a unit for several kinds keeps the kinds that fit.
+        # unparsed; a unit for several kinds keeps the kinds that fit. A unit
+        # that would fit once the article's units in flight settle waits for
+        # them: what they do not write is given back.
         while True:
             if queue.pos >= len(queue.units):
                 return None
@@ -1539,13 +1575,17 @@ class _Build:
             fit = keys if room is None else keys[: max(room, 0) // queue.per_unit]
             if fit:
                 break
+            assert room is not None
+            if room + self.in_flight.get(doc.doc_id, 0) >= queue.per_unit:
+                return None
             queue.pos += 1
             queue.capped += 1
         keys = fit
         queue.pos += 1
         if room is not None:
-            asked = queue.per_unit * len(keys)
-            self.asked[doc.doc_id] = self.asked.get(doc.doc_id, 0) + asked
+            share = queue.per_unit * len(keys)
+            self.asked[doc.doc_id] = self.asked.get(doc.doc_id, 0) + share
+            self.in_flight[doc.doc_id] = self.in_flight.get(doc.doc_id, 0) + share
         self.report.units_seen += 1
         if self.on_unit is not None:
             self.on_unit(

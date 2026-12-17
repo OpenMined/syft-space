@@ -309,6 +309,11 @@
                   :citations="armOf(detail, arm)!.citations!"
                   data-testid="citations"
                 />
+                <Hint v-if="queriesNotKept(armOf(detail, arm))" :text="QUERIES_NOT_KEPT_TIP">
+                  <span class="text-xs text-muted-foreground" data-testid="queries-not-kept"
+                    >Search queries not kept</span
+                  >
+                </Hint>
                 <SearchQueries
                   v-if="armOf(detail, arm)?.search_queries?.length"
                   :queries="armOf(detail, arm)!.search_queries!"
@@ -524,6 +529,7 @@ import {
   EXPECTED_TIP,
   FOUND_ARTICLE_TIP,
   GROUP_LABEL,
+  QUERIES_NOT_KEPT_TIP,
   SEARCH_UNUSED_TIP,
   SEARCHES_UNKNOWN_TIP,
   answerSearchesText,
@@ -753,6 +759,16 @@ const EXA_SEARCHES_TIP = 'Searches the benchmark ran through the Exa API for thi
 function searchesTip(a: BenchmarkArmDetail): string {
   if (a.search_engine === 'exa_api') return EXA_SEARCHES_TIP
   return typeof a.searches === 'number' ? SEARCHES_TIP : SEARCHES_UNKNOWN_TIP
+}
+
+/** It searched, but its engine keeps citations only: no queries to show. */
+function queriesNotKept(a: BenchmarkArmDetail | null | undefined): boolean {
+  return Boolean(
+    a?.search_engine &&
+      a.search_engine !== 'exa_api' &&
+      !a.web_search_unused &&
+      !a.search_queries?.length,
+  )
 }
 
 function searchLabel(engine: string): string {

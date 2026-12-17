@@ -207,8 +207,10 @@ flowchart TB
   facts and figures the author reports, attributed to the piece ("in X's
   column published in <outlet>"); never about the author's metaphors, jokes,
   personal episodes or judgements; never call a guest author a writer "of"
-  the outlet. `false_premise` and `unanswerable_property` are not built on
-  them; `two_truths_one_lie` is.
+  the outlet. `false_premise`, `unanswerable_property` and the three fill-in
+  kinds (the attribution turns a fill-in into a quote) are not built on them,
+  without a writer call; `two_truths_one_lie` is. The report notes the
+  articles skipped per kind (`articles_skipped`).
 - **Each generator has its own queue.** `processed_units` marks a unit per
   generator and cohort (the three masking generators share one mark), so each
   generator sees every chunk.
@@ -217,11 +219,13 @@ flowchart TB
   every unparsed unit in the window, round-robin across documents, until its
   budget is spent or the material runs out. Each unit gives at most
   `pairs_per_chunk` items per generator (`tiered_explanation`: one).
-- **Per-article cap:** the writer is asked for at most
-  `ceil(questions_per_1000_chars × length / 1000)` questions from one article
-  in a run (4 per 1000 characters), held between `min_questions_per_article`
-  (8) and `max_questions_per_article` (40); all generators and top-up rounds
-  together, a failed call does not count. The length is the article's chunks
+- **Per-article cap:** at most
+  `ceil(questions_per_1000_chars × length / 1000)` questions written from one
+  article in a run (4 per 1000 characters), held between
+  `min_questions_per_article` (8) and `max_questions_per_article` (40); all
+  generators and top-up rounds together. A unit in flight holds its share;
+  what it does not write (a failed call, dropped drafts) is given back. The
+  length is the article's chunks
   together. Each generator's budget is also held to `ceil(sum of the
   articles' caps / generators)`, so a run with few or short articles writes
   fewer questions instead of spreading every budget over them. A unit whose
@@ -256,7 +260,7 @@ flowchart TB
   cap.
 
 The per-generator report gives budget, units read, written, `topped_up`,
-drop reasons and why it stopped (`budget reached`, `ran out of material`,
+`articles_skipped`, drop reasons and why it stopped (`budget reached`, `ran out of material`,
 `failure streak`, `cancelled`, `top-up cost limit`, `article cap`). Each
 top-up round is noted, e.g. `top-up round 1: qa +12 (target 10, survival 30%)`.
 The job keeps the sizing in `params.generation_plan`: articles in play, the

@@ -246,7 +246,13 @@ def citations_of(message: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def search_requests(usage: dict[str, Any]) -> int | None:
-    """How many searches the provider reports for the call; None — not reported."""
+    """How many searches the provider reports for the call; None — not reported.
+
+    Where ``web_search_requests`` is missing, a positive
+    ``tool_calls_executed`` of OpenRouter's server tools stands in: web search
+    is the only server tool a call is given. Zero is not taken, since the
+    plugin searches without a tool call.
+    """
     for key in ("server_tool_use_details", "server_tool_use"):
         found = usage.get(key)
         if isinstance(found, dict) and found.get("web_search_requests") is not None:
@@ -254,6 +260,10 @@ def search_requests(usage: dict[str, Any]) -> int | None:
                 return int(found["web_search_requests"])
             except (TypeError, ValueError):
                 return None
+    details = usage.get("server_tool_use_details")
+    executed = details.get("tool_calls_executed") if isinstance(details, dict) else None
+    if isinstance(executed, int) and not isinstance(executed, bool) and executed > 0:
+        return executed
     return None
 
 

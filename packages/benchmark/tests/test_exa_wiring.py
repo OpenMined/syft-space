@@ -212,6 +212,20 @@ def test_the_question_detail_shows_the_exa_search() -> None:
     ]
 
 
+def test_the_question_detail_keeps_each_search_s_results() -> None:
+    arm = run_questions._arm([_row(_exa_audit())], "alone", ["judge"], ARTICLE)
+
+    assert arm is not None
+    first, second = arm["search_queries"]
+    assert first["results"][1] == {
+        "url": "https://other.example/a",
+        "title": "Other",
+        "published_date": None,
+        "text": "Something else.",
+    }
+    assert second == {"query": "story one follow-up", "results": []}
+
+
 def test_an_answer_of_another_engine_has_no_queries() -> None:
     audit = {"citations": [], "call": {"web_search": "plugin"}}
     arm = run_questions._arm([_row(audit)], "alone", ["judge"], ARTICLE)

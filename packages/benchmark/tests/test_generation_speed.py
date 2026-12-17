@@ -590,6 +590,7 @@ def test_a_kind_that_spends_its_budget_says_so(
         "units_read": 2,
         "failed_units": 0,
         "topped_up": 0,
+        "articles_skipped": 0,
         "dropped": {pipeline.OVER_BUDGET: 2},
         "stopped": pipeline.BUDGET_REACHED,
     }

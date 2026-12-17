@@ -78,7 +78,11 @@ export const FOUND_ARTICLE_TIP =
   'Its search found the article this question was written from, so the model saw it, cited or not.'
 
 export const SEARCH_QUERIES_TIP =
-  'What the model searched for through the Exa API, and the pages each search returned.'
+  'What the model searched for, and the results each search returned to it.'
+
+/** Under a search that keeps citations only (Exa through OpenRouter, built-in search). */
+export const QUERIES_NOT_KEPT_TIP =
+  'This search returns only the pages the answer cites, not what the model searched for. Choose the Exa API search engine to keep every query and its results.'
 
 export const EXA_COST_TIP =
   'Paid to Exa for the searches the benchmark ran. Already counted in each role’s cost, the total and the run’s cost cap.'
@@ -96,7 +100,7 @@ export function answerSearchesText(searches: number | null | undefined): string 
 }
 
 export const SEARCHES_UNKNOWN_TIP =
-  'The provider does not report how many searches it made (Claude’s own search does not).'
+  'OpenRouter did not report how many searches this answer made (it usually does not for Claude).'
 
 /** A model's re-graded answers: `Re-graded 5, 3 changed`; null — none. */
 export function regradeText(r: { answers: number; changed: number } | null | undefined): string | null {
