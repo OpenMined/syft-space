@@ -739,6 +739,20 @@ def test_the_search_count_comes_from_the_usage(
     assert search_requests({}) is None
 
 
+def test_executed_server_tool_calls_stand_in_for_a_missing_search_count() -> None:
+    executed = {"server_tool_use_details": {"tool_calls_executed": 3}}
+    assert search_requests(executed) == 3
+    # The search count wins where both are there.
+    both = {
+        "server_tool_use_details": {"web_search_requests": 1, "tool_calls_executed": 2}
+    }
+    assert search_requests(both) == 1
+    # Zero executed calls says nothing: the plugin searches without one.
+    assert (
+        search_requests({"server_tool_use_details": {"tool_calls_executed": 0}}) is None
+    )
+
+
 def test_unused_search_means_no_search_and_no_citation() -> None:
     cited = [{"url": "https://a.example", "title": "A"}]
     silent = {"web_search": "native", "citations": []}

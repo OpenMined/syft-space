@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import Hint from '../../Hint.vue'
 import CitationLinks from '../CitationLinks.vue'
 import SearchQueries from '../SearchQueries.vue'
-import { SEARCH_UNUSED_TIP, searchEngineLabel } from '../labels'
+import { QUERIES_NOT_KEPT_TIP, SEARCH_UNUSED_TIP, searchEngineLabel } from '../labels'
 import CheckBlock from './CheckBlock.vue'
 import Exchange from './Exchange.vue'
 import RetrievedChunks from './RetrievedChunks.vue'
@@ -34,6 +34,17 @@ const callFacts = computed(() => {
     out.push(`${call.searches} ${call.searches === 1 ? 'search' : 'searches'}`)
   if (typeof call.exa_cost_usd === 'number') out.push(`Exa $${call.exa_cost_usd.toFixed(4)}`)
   return out
+})
+
+/** It searched, but its engine keeps citations only: no queries to show. */
+const queriesNotKept = computed(() => {
+  const engine = props.arm.call?.search_engine
+  return Boolean(
+    engine &&
+      engine !== 'exa_api' &&
+      !props.arm.webSearchUnused &&
+      !props.arm.searchQueries?.length,
+  )
 })
 
 /** The retrieved context when the kept prompt was cut before it. */
@@ -86,6 +97,11 @@ const strayContext = computed(() => {
         :citations="arm.citations"
         data-testid="citations"
       />
+      <Hint v-if="queriesNotKept" :text="QUERIES_NOT_KEPT_TIP">
+        <p class="text-xs text-muted-foreground" data-testid="queries-not-kept">
+          Search queries not kept
+        </p>
+      </Hint>
       <SearchQueries v-if="arm.searchQueries?.length" :queries="arm.searchQueries" />
     </Exchange>
 

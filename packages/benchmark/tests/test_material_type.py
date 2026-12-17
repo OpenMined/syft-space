@@ -21,7 +21,12 @@ from syft_benchmark.config import MaterialType, Settings, SpaceConfig
 from syft_benchmark.control.schemas import Probe
 from syft_benchmark.db import MaterialTypeCache, QaPair, session_scope
 from syft_benchmark.generation import material, pipeline
-from syft_benchmark.generation.generators import document_prompt, user_prompt
+from syft_benchmark.generation.generators import (
+    EXTRACTIVE_KEYS,
+    GENERATORS,
+    document_prompt,
+    user_prompt,
+)
 from syft_benchmark.llm import LLMError, Provider
 from syft_benchmark.report import export_xlsx
 from syft_benchmark.sources import Chunk, Document
@@ -235,6 +240,52 @@ def test_no_control_kind_is_built_on_a_column_or_a_review() -> None:
         assert material.allows(kind, news)
     # Two truths and a lie stays allowed.
     assert material.allows("two_truths_one_lie", column)
+
+
+def test_no_fill_in_is_built_on_a_column_or_a_review() -> None:
+    """The attribution rule turns a blanked sentence of a column into a quote
+    (The Atlantic, 16.12: 22 fill-ins dropped as quotes)."""
+    assert set(EXTRACTIVE_KEYS) == material.FILL_IN_KINDS
+    column = _doc("col", NEWS, material_type="column")
+    review = _doc("rev", NEWS, material_type="review")
+    news = _doc("news", NEWS, material_type="news")
+    unknown = _doc("unk", NEWS)
+    for kind in EXTRACTIVE_KEYS:
+        assert not material.allows(kind, column)
+        assert not material.allows(kind, review)
+        assert material.allows(kind, news)
+        assert material.allows(kind, unknown)
+    assert material.allows("qa", column)
+
+
+def test_fill_ins_skip_columns_and_reviews_without_a_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pipeline, "_processed_ids", lambda *a: set())
+    docs = [
+        _doc("col", NEWS, material_type="column"),
+        _doc("rev", NEWS, material_type="review"),
+        _doc("news", NEWS, material_type="news"),
+        _doc("unk", NEWS),
+    ]
+    specs = [GENERATORS[key] for key in (*EXTRACTIVE_KEYS, "qa")]
+    report = pipeline.GenerationReport(space=SPACE, cohort="c1")
+    for spec in specs:
+        report.kinds[spec.key] = pipeline.KindStats(kind=spec.key, unit="passage")
+
+    queues = pipeline._queues(
+        SPACE, specs, EXTRACTIVE_KEYS, docs, "c1", _settings(), report
+    )
+
+    built_from = {q.label: {doc.doc_id for doc, _ in q.units} for q in queues}
+    assert built_from["masking"] == {"news", "unk"}
+    assert built_from["qa"] == {"col", "rev", "news", "unk"}
+    skipped = {k: s.as_dict()["articles_skipped"] for k, s in report.kinds.items()}
+    assert skipped == {**dict.fromkeys(EXTRACTIVE_KEYS, 2), "qa": 0}
+    assert (
+        "masking: 2 column/review article(s) skipped (not built on that "
+        "material type)" in report.notes
+    )
 
 
 # --- settings ------------------------------------------------------------------

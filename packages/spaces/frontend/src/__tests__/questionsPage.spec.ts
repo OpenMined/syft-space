@@ -365,6 +365,8 @@ describe('QuestionsPage', () => {
     expect(alone.get('[data-testid="search-engine"]').text()).toBe('Exa search')
     expect(alone.get('[data-testid="search-count"]').text()).toBe('Searches: unknown')
     expect(alone.get('[data-testid="cites-article"]').text()).toBe('Cites this article')
+    // Exa through OpenRouter keeps citations only.
+    expect(alone.get('[data-testid="queries-not-kept"]').text()).toBe('Search queries not kept')
 
     const withData = wrapper.get('[data-testid="answer-ctx"]')
     expect(withData.get('[data-testid="search-engine"]').text()).toBe('Anthropic search')
@@ -405,11 +407,63 @@ describe('QuestionsPage', () => {
     expect(alone.get('[data-testid="search-count"]').text()).toBe('1 search')
     expect(alone.get('[data-testid="found-article"]').text()).toBe('Found this article')
     expect(alone.find('[data-testid="cites-article"]').exists()).toBe(false)
-    expect(alone.get('[data-testid="search-queries"]').text()).toContain('1 query · 1 page found')
-    expect(alone.get('[data-testid="search-query"]').text()).toContain('“story one”')
+    expect(alone.get('[data-testid="search-queries"]').text()).toContain('1 search · 1 result')
+    expect(alone.get('[data-testid="search-query"]').text()).toContain('Search 1: “story one”')
+    expect(alone.find('[data-testid="queries-not-kept"]').exists()).toBe(false)
     expect(alone.get('[data-testid="search-page"] a').attributes('href')).toBe(
       'https://example.com/story-1',
     )
+  })
+
+  it('marks the archive excerpts a search returned next to its web pages', async () => {
+    const report = fakeReport()
+    report.loadQuestion.mockImplementation(async (_job: string, qaId: string) => {
+      const base = questionDetail(qaId)
+      return {
+        ...base,
+        arms: {
+          alone: base.arms.alone,
+          with: {
+            ...base.arms.with!,
+            search_engine: 'exa_api',
+            searches: 2,
+            search_queries: [
+              {
+                query: 'budget vote',
+                results: [
+                  { url: '', title: 'Budget passes', text: 'Excerpt', origin: 'corpus' },
+                  {
+                    url: 'https://web.example/budget',
+                    title: 'Budget news',
+                    text: 'Snippet',
+                    origin: 'web',
+                  },
+                ],
+              },
+              { query: 'budget vote date', results: [] },
+            ],
+          },
+        },
+      }
+    })
+    const { wrapper } = await mountPage(report)
+    await wrapper.get('[data-testid="question-row"] button').trigger('click')
+    await flushPromises()
+
+    const withData = wrapper.get('[data-testid="answer-ctx"]')
+    expect(withData.get('[data-testid="search-queries"]').text()).toContain(
+      '2 searches · 2 results · 1 from your archive',
+    )
+    const [first, second] = withData.findAll('[data-testid="search-query"]')
+    expect(first!.text()).toContain('Search 1: “budget vote” · 2 results')
+    expect(second!.text()).toContain('Search 2: “budget vote date”')
+    expect(second!.text()).toContain('No pages found.')
+    const [excerpt, page] = first!.findAll('[data-testid="search-page"]')
+    expect(excerpt!.find('a').exists()).toBe(false)
+    expect(excerpt!.text()).toContain('Budget passes')
+    expect(excerpt!.find('[data-testid="search-page-archive"]').exists()).toBe(true)
+    expect(page!.get('a').attributes('href')).toBe('https://web.example/budget')
+    expect(page!.find('[data-testid="search-page-archive"]').exists()).toBe(false)
   })
 
   it('flags an answer and a citation on a reprint of the publisher', async () => {

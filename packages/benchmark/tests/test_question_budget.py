@@ -9,6 +9,7 @@ gives up.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import uuid
 from typing import Any
 
@@ -341,3 +342,92 @@ def test_no_cap_keeps_the_kind_budget(
     assert len(read) == 8
     assert report.by_generator == {"qa": 16}
     assert report.plan["kind_budget"] == report.plan["kind_budget_before_cap"] == 16
+
+
+# --- the cap counts questions written ------------------------------------------
+
+
+def _stub_writes(
+    monkeypatch: pytest.MonkeyPatch, documents: list[Document], writes: Any
+) -> list[str]:
+    """Each unit keeps ``writes(n)`` of its drafts (n — the unit's number
+    from 0) and drops the rest as a quote; returns the units read."""
+    read = _stub_generation(monkeypatch, documents, per_unit=0)
+    count = itertools.count()
+
+    def clean(items: Any, n: int, whole: str) -> tuple[list[Pair], list[Dropped]]:
+        unit = items[0]["unit"]
+        kept = writes(next(count))
+        made = [
+            Pair(question=f"Q{unit}-{i}?", answer="A", distractors=[], meta={})
+            for i in range(kept)
+        ]
+        dropped = [Dropped("a quote", f"D{unit}-{i}?", "A") for i in range(n - kept)]
+        return made, dropped
+
+    monkeypatch.setitem(
+        GENERATORS, "qa", dataclasses.replace(GENERATORS["qa"], clean=clean)
+    )
+    return read
+
+
+@pytest.mark.needs_db
+def test_dropped_drafts_give_the_cap_back(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three units whose drafts are all dropped spend none of the article's
+    four: the next two write them (The Atlantic, 16.12: fill-ins dropped as
+    quotes drained every article's cap)."""
+    read = _stub_writes(monkeypatch, _documents(1, 10), lambda n: 0 if n < 3 else 2)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(
+            chunks_per_run=50,
+            max_questions_per_article=4,
+            max_consecutive_failures=5,
+            concurrency=1,
+        ),
+    )
+    assert report.by_generator == {"qa": 4}
+    assert len(read) == 5
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+@pytest.mark.needs_db
+def test_the_cap_counts_the_questions_written(
+    clean: None, monkeypatch: pytest.MonkeyPatch, concurrency: int
+) -> None:
+    """Each unit is asked for two and writes one: a cap of four is spent on
+    three written, units in flight included, not on two units asked."""
+    read = _stub_writes(monkeypatch, _documents(1, 10), lambda _: 1)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(
+            chunks_per_run=50, max_questions_per_article=4, concurrency=concurrency
+        ),
+    )
+    assert report.by_generator == {"qa": 3}
+    assert len(read) == 3
+    assert report.kinds["qa"].stopped == pipeline.ARTICLE_CAP
+
+
+@pytest.mark.needs_db
+def test_units_that_write_nothing_stop_on_the_failure_streak(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Units whose drafts are all dropped no longer drain the cap: the kind
+    stops on the failure streak, as before the cap."""
+    read = _stub_writes(monkeypatch, _documents(1, 10), lambda _: 0)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(
+            chunks_per_run=50, max_questions_per_article=4, concurrency=1
+        ),
+    )
+    assert report.by_generator == {}
+    assert len(read) == 3
+    assert report.kinds["qa"].stopped == pipeline.FAILURE_STREAK
+    assert any("in a row wrote nothing" in note for note in report.notes)
