@@ -808,10 +808,16 @@ export interface BenchmarkSearchPage {
   url: string
   title?: string | null
   published_date?: string | null
-  /** The page text the model was shown; may be cut in lists. */
+  /** The page text the model was shown; cut past a generous cap in detail views. */
   text?: string | null
+  /** The text was cut past the detail view's cap; the model saw more. */
+  text_truncated?: boolean | null
   /** With excerpts returned by web search: "corpus" (your archive, may have no URL) or "web". */
   origin?: string | null
+  /** The question's own article: by URL, or an archive excerpt of its document. */
+  is_article?: boolean | null
+  /** An archive excerpt's file in the archive; absent when not recorded. */
+  file_name?: string | null
 }
 
 /** One query the Exa API engine ran for an answer, with the pages it found. */
@@ -1197,6 +1203,8 @@ export interface BenchmarkResult {
   names_fact?: boolean | null
   /** Only with `prompts`: the Exa API engine's queries and found pages; null — another engine. */
   web_search_queries?: BenchmarkSearchQuery[] | null
+  /** Exa API only: it spent its searches and was told to answer without more; null — another engine. */
+  search_limit_reached?: boolean | null
 }
 
 export interface BenchmarkResultPage {
@@ -1640,8 +1648,10 @@ export interface BenchmarkArmDetail {
   cites_article?: boolean | null
   /** Exa API only: a page its search found is the question's own article; null — another engine. */
   found_article?: boolean | null
-  /** Exa API only: every query and the pages found, text cut; null — another engine. */
+  /** Exa API only: every query and the pages found; null — another engine. */
   search_queries?: BenchmarkSearchQuery[] | null
+  /** Exa API only: it spent its searches and was told to answer without more; null — another engine. */
+  search_limit_reached?: boolean | null
   /** A citation is on a reprint of the publisher or its social account. */
   cites_mirror?: boolean | null
   /** Its search left out the run's excluded domains; null — none were set. */

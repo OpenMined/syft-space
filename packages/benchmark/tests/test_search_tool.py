@@ -27,7 +27,12 @@ from syft_benchmark.llm import Provider, catalog, chat, cost, exa
 from syft_benchmark.llm.catalog import Catalog, ModelEntry
 from syft_benchmark.llm.errors import LLMFatalError
 from syft_benchmark.llm.exa import CorpusFound, CorpusSearchError, SearchTool
-from syft_benchmark.report.search_pages import queries_of, queries_text
+from syft_benchmark.report.search_pages import (
+    finds_article,
+    queries_of,
+    queries_text,
+    queries_view,
+)
 from syft_benchmark.retrieval.arm_c import SHOWN_KEY
 from syft_benchmark.runs import Pool, RunCache
 from syft_benchmark.runs.execute import (
@@ -645,6 +650,62 @@ def test_reports_keep_the_origin_and_fragments_without_a_url() -> None:
         "    a",
         "  [web] https://site1.test/a Web",
     ]
+
+
+def _corpus_search() -> list[dict[str, Any]]:
+    """One stored search of arm C's tool: two archive excerpts (the first of
+    the question's document), one web page, and the endpoint's record."""
+    return [
+        {
+            "query": "rig port",
+            "results": [
+                {
+                    "url": "",
+                    "title": "Own",
+                    "text": "a",
+                    "origin": "corpus",
+                    "chunk_id": "c1",
+                },
+                {
+                    "url": "",
+                    "title": "Other",
+                    "text": "b",
+                    "origin": "corpus",
+                    "chunk_id": "c2",
+                },
+                {"url": "https://site1.test/a", "title": "Web", "origin": "web"},
+            ],
+            "retrieval": {
+                "retrieval_hit": True,
+                "retrieval_rank": 1,
+                "found": [
+                    {"chunk_id": "c1", "file_name": "2026/own.md", "source": True},
+                    {"chunk_id": "c2", "file_name": "2026/other.md", "source": False},
+                ],
+            },
+        }
+    ]
+
+
+def test_an_archive_excerpt_of_the_question_s_document_is_the_article() -> None:
+    (search,) = queries_view(_corpus_search(), "https://site1.test/story")
+    own, other, web = search["results"]
+    # By the record's source flag: the chunk belongs to the question's document.
+    assert (own["is_article"], own["file_name"]) == (True, "2026/own.md")
+    assert (other["is_article"], other["file_name"]) == (False, "2026/other.md")
+    assert web["is_article"] is False
+    assert "file_name" not in web
+    # Found, even with the article's address unknown.
+    assert finds_article(_corpus_search(), "") is True
+    assert "  [corpus] [article] Own" in queries_text(_corpus_search())
+
+
+def test_an_old_search_without_a_record_gets_no_marks() -> None:
+    stored = _corpus_search()
+    del stored[0]["retrieval"]
+    (search,) = queries_view(stored, "https://site1.test/a")
+    assert [p["is_article"] for p in search["results"]] == [False, False, True]
+    assert all("file_name" not in p for p in search["results"])
 
 
 # --- blockers -------------------------------------------------------------------------

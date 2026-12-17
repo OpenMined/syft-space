@@ -1121,8 +1121,14 @@ class ResultResponse(BaseModel):
     web_search_queries: list[dict[str, Any]] | None = Field(
         default=None,
         description="The Exa API engine's queries, each with the pages found "
-        "(url, title, published_date, text); only with `prompts=true`, null "
-        "for another engine",
+        "(url, title, published_date, text up to 8000 characters with "
+        "text_truncated, origin, is_article, file_name for an archive "
+        "excerpt); only with `prompts=true`, null for another engine",
+    )
+    search_limit_reached: bool | None = Field(
+        default=None,
+        description="Exa API engine only: the answer spent its searches and "
+        "the model was told to answer without more; null for another engine",
     )
 
 

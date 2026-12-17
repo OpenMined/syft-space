@@ -80,6 +80,17 @@ export const FOUND_ARTICLE_TIP =
 export const SEARCH_QUERIES_TIP =
   'What the model searched for, and the results each search returned to it.'
 
+/** On a search result that is the question's own article. */
+export const IS_ARTICLE_TIP =
+  'The article this question was written from: the same address, or an excerpt of it from your archive.'
+
+/** When the model spent its searches and was told to answer. */
+export const SEARCH_LIMIT_TIP =
+  'The model used every search it was allowed and was told to answer with what it had found.'
+
+/** On page text cut for display. */
+export const TEXT_CUT_TIP = 'The model saw more of this text than is shown here.'
+
 /** Under a search that keeps citations only (Exa through OpenRouter, built-in search). */
 export const QUERIES_NOT_KEPT_TIP =
   'This search returns only the pages the answer cites, not what the model searched for. Choose the Exa API search engine to keep every query and its results.'

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from syft_benchmark.config import Settings
 from syft_benchmark.llm import catalog
 from syft_benchmark.llm.errors import LLMFatalError
-from syft_benchmark.llm.exa import EXA_API
+from syft_benchmark.llm.exa import EXA_API, FUNCTION, SAFETY_CAP
 from syft_benchmark.llm.providers import ProviderKind, kind_for_url
 
 # OpenRouter's web search server tool. It replaces the deprecated ``web``
@@ -372,6 +372,25 @@ def search_over_cap_of(audit: dict[str, Any]) -> bool | None:
     if over is True:
         return True
     return False if over is False and search_count_of(audit) is not None else None
+
+
+def search_limit_reached_of(audit: dict[str, Any]) -> bool | None:
+    """Whether the Exa API engine's model spent its searches and was told to
+    answer without more (``LIMIT_REACHED``): it searched through the function
+    as many times as ``web_search_max_calls`` (none recorded — the safety cap)
+    lets an answer. ``web_search_over_cap`` cannot say it for this engine: the
+    benchmark runs no search past the cap. None — another engine, a search put
+    into the prompt, or no count."""
+    call = audit.get("call")
+    if not isinstance(call, dict) or call.get("web_search") != EXA_API:
+        return None
+    requests = search_count_of(audit)
+    if call.get("web_search_via") != FUNCTION or requests is None:
+        return None
+    cap = call.get("web_search_max_calls")
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
+        cap = SAFETY_CAP
+    return requests >= cap
 
 
 def search_queries_of(audit: dict[str, Any]) -> list[dict[str, Any]] | None:

@@ -801,7 +801,7 @@ def _answer_rows(
         requests if isinstance(requests, int) else unknown,
         over if over is not None else unknown,
         _citations(audit.get("citations")),
-        queries_text(queries_in(audit)) or None,
+        queries_text(queries_in(audit), article_url=lead.article_url) or None,
         (
             cites_article(list(audit.get("citations") or []), lead.article_url)
             if "citations" in audit
@@ -844,7 +844,9 @@ def _answer_rows(
         row[_A["Latency (s)"]] = entry.get("latency_s")
         row[_A["Cost (USD)"]] = entry.get("cost_usd")
         row[_A["Exa cost (USD)"]] = entry.get("exa_cost_usd")
-        row[_A["Search queries"]] = queries_text(queries_in(entry)) or None
+        row[_A["Search queries"]] = (
+            queries_text(queries_in(entry), article_url=lead.article_url) or None
+        )
         return row
 
     graded = [a for a in rows if a.result.judge_model != OWNER_OVERRIDE]

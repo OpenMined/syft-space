@@ -15,13 +15,16 @@ from sqlalchemy import func, select
 
 from syft_benchmark.config import Settings, get_settings
 from syft_benchmark.db import QaPair, Result, Run, session_scope
+from syft_benchmark.generation.article_dates import URL_KEY
 from syft_benchmark.llm.web_search import (
     exa_cost_of,
     search_count_of,
     search_engine_of,
+    search_limit_reached_of,
     search_queries_of,
 )
 from syft_benchmark.question_order import answer_order, pair_order
+from syft_benchmark.report.search_pages import queries_view
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.judge_stage import OWNER_OVERRIDE, citations_of
 
@@ -175,9 +178,13 @@ class ResultView:
     # trail is megabytes.
     prompts: PromptsView | None = None
     fragments: list[FragmentView] | None = None
-    # The Exa API engine's queries with the pages found, text whole; None —
+    # The Exa API engine's queries with the pages found (``queries_view``:
+    # text as the model saw it, the question's article marked); None —
     # another engine, no search, or not asked for.
     web_search_queries: list[dict[str, Any]] | None = None
+    # The Exa API engine only: the answer spent its searches and the model was
+    # told to answer without more; None — another engine.
+    search_limit_reached: bool | None = None
 
 
 def _log_of(block: dict[str, Any]) -> list[dict[str, Any]]:
@@ -368,14 +375,23 @@ def _view(
         fragment_max_chars=_params_int(run.params, "fragment_max_chars"),
         prompts=_prompts_of(result.audit) if prompts else None,
         fragments=_fragments_of(result) if prompts else None,
-        web_search_queries=_queries_of(result.audit) if prompts else None,
+        web_search_queries=_queries_of(result.audit, pair) if prompts else None,
+        search_limit_reached=(
+            search_limit_reached_of(result.audit)
+            if isinstance(result.audit, dict)
+            else None
+        ),
     )
 
 
-def _queries_of(audit: Any) -> list[dict[str, Any]] | None:
-    """The Exa API engine's queries out of the audit record, in a fixed shape."""
+def _queries_of(audit: Any, pair: QaPair | None) -> list[dict[str, Any]] | None:
+    """The Exa API engine's queries out of the audit record, as a detail view
+    shows them."""
     found = search_queries_of(audit) if isinstance(audit, dict) else None
-    return [q for q in found if isinstance(q, dict)] if found is not None else None
+    if found is None:
+        return None
+    article_url = str(((pair.meta if pair else None) or {}).get(URL_KEY) or "")
+    return queries_view(found, article_url)
 
 
 def get_result(

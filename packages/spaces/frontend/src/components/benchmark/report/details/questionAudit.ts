@@ -62,6 +62,8 @@ export interface ArmAudit {
   webSearchUnused: boolean
   /** The Exa API engine's queries and found pages; null — another engine, or not kept. */
   searchQueries: BenchmarkSearchQuery[] | null
+  /** The model spent its searches and was told to answer; null — another engine. */
+  searchLimitReached: boolean | null
   retrieval: Retrieval | null
   blocks: BlockAudit[]
   /** The direct row every figure counts, as the benchmark marks it (`counted`). */
@@ -134,6 +136,7 @@ function armOf(arm: string, rows: BenchmarkResult[], panel: string[]): ArmAudit 
     citations: first.citations ?? [],
     webSearchUnused: !!first.web_search_unused,
     searchQueries: first.web_search_queries ?? null,
+    searchLimitReached: first.search_limit_reached ?? null,
     retrieval: searched
       ? {
           hit: searched.retrieval_hit ?? null,

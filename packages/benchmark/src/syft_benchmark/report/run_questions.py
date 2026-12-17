@@ -25,6 +25,7 @@ from syft_benchmark.llm.web_search import (
     search_count_of,
     search_engine_of,
     search_exclusion_of,
+    search_limit_reached_of,
     search_over_cap_of,
     unused_reason,
 )
@@ -38,7 +39,7 @@ from syft_benchmark.report.counted import (
 )
 from syft_benchmark.report.job_params import SETTINGS_SNAPSHOT
 from syft_benchmark.report.run_view import ALONE, ARM_OF, GROUPS, WITH
-from syft_benchmark.report.search_pages import finds_article, queries_in, queries_of
+from syft_benchmark.report.search_pages import finds_article, queries_in, queries_view
 from syft_benchmark.retrieval.answer_hit import answer_shown, holds_answer
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.result_views import behavior_of, names_fact_of
@@ -299,10 +300,6 @@ def _repeats(extra: Any) -> dict[str, Any] | None:
     }
 
 
-# A found page's text in the questions list; the result's detail has it whole.
-QUERY_TEXT_CHARS = 1000
-
-
 def _arm(
     rows: list[tuple[Result, Run]],
     arm: str,
@@ -366,9 +363,11 @@ def _arm(
         # cited or not; None — another engine, or the address is unknown.
         "found_article": finds_article(queries_in(audit), article_url),
         # The Exa API engine only: every query and the pages it found, each
-        # page's text cut; None — another engine.
+        # page's text as the model saw it (``queries_view``: cut past a
+        # generous cap and flagged, the question's article marked, an archive
+        # excerpt's file named); None — another engine.
         "search_queries": (
-            queries_of(found, QUERY_TEXT_CHARS)
+            queries_view(found, article_url)
             if (found := queries_in(audit)) is not None
             else None
         ),
@@ -381,6 +380,9 @@ def _arm(
         # web_search_max_calls; None — not reported, or no cap was set.
         "searches": search_count_of(audit),
         "search_over_cap": search_over_cap_of(audit),
+        # The Exa API engine only: the answer spent its searches and the model
+        # was told to answer without more; None — another engine.
+        "search_limit_reached": search_limit_reached_of(audit),
         "web_search_unused": bool(audit.get("web_search_unused")),
         "web_search_unused_reason": _unused_reason(audit, counted.answer),
         # A control answer's outcome; None under an owner override.
