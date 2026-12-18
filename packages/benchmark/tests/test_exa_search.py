@@ -253,7 +253,7 @@ def test_the_page_head_is_still_selectable(monkeypatch: pytest.MonkeyPatch) -> N
 def test_search_defaults() -> None:
     conf = Settings()
     assert conf.exa_content is ExaContent.HIGHLIGHTS
-    assert conf.exa_highlights_max_characters == 4000
+    assert conf.exa_highlights_max_characters == 2000
     assert conf.exa_max_characters == 2000
     assert conf.web_search_max_calls == 3
     with pytest.raises(ValueError):

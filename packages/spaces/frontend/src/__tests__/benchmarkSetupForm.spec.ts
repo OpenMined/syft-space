@@ -842,28 +842,16 @@ describe('excerpts returned by web search', () => {
     const target = makeTarget()
     const form = formFromTarget(target, KEYS)
     expect(form.contextSource).toBe('endpoint_fragments')
-    expect(form.searchToolMaxResults).toBe(10)
     form.contextSource = 'search_tool'
-    form.searchToolMaxResults = 8
-    expect(buildRequest(target, form, KEYS).instrument).toMatchObject({
-      context_source: 'search_tool',
-      search_tool_max_results: 8,
-    })
+    const sent = buildRequest(target, form, KEYS).instrument!
+    expect(sent.context_source).toBe('search_tool')
+    expect(sent).not.toHaveProperty('search_tool_max_results')
     const saved = makeTarget({ instrument: { context_source: 'search_tool' } })
     expect(formFromTarget(saved, KEYS).contextSource).toBe('search_tool')
     const other = makeTarget({ instrument: { context_source: 'oracle_chunk' } })
     const shown = formFromTarget(other, KEYS)
     expect(shown.contextSource).toBe('endpoint_fragments')
     expect(buildRequest(other, shown, KEYS).instrument!.context_source).toBe('endpoint_fragments')
-  })
-
-  it('clamps results per search to 1..20', () => {
-    const target = makeTarget()
-    const form = formFromTarget(target, KEYS)
-    form.searchToolMaxResults = 50
-    expect(buildRequest(target, form, KEYS).instrument!.search_tool_max_results).toBe(20)
-    form.searchToolMaxResults = 0
-    expect(buildRequest(target, form, KEYS).instrument!.search_tool_max_results).toBe(1)
   })
 
   it('needs the Exa API engine and web search in both modes', () => {

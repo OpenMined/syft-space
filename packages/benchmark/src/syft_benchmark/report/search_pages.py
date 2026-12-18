@@ -66,7 +66,7 @@ def queries_of(found: Any, text_chars: int | None = None) -> list[dict[str, Any]
 
 
 # A page's text in a detail view: whole as the model saw it, up to this cap
-# (twice exa_highlights_max_characters' default, four times fragment_max_chars');
+# (four times the defaults of exa_highlights_max_characters and fragment_max_chars);
 # a longer one is cut and flagged ``text_truncated``.
 VIEW_TEXT_CHARS = 8000
 

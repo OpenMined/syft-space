@@ -161,8 +161,8 @@ def chat(
             carries endpoint material passes the bare question, so the
             material never leaves for Exa
         search_tool: The context source "search_tool": what each search of
-            engine "exa" returns (endpoint fragments first in arm C, then Exa,
-            ``search_tool.total`` in all). Needs ``web_search`` with engine
+            engine "exa" returns (endpoint fragments first in arm C, then
+            ``search_tool.web_take`` Exa pages). Needs ``web_search`` with engine
             "exa"; an Exa failure fails the call instead of falling back to
             OpenRouter's plugin, and a failed endpoint search raises
             ``CorpusSearchError``

@@ -48,7 +48,6 @@ GROUPS: dict[str, FieldGroup] = {
     "context_source": FieldGroup.ARMS,
     "context_docs": FieldGroup.ARMS,
     "fragment_max_chars": FieldGroup.ARMS,
-    "search_tool_max_results": FieldGroup.ARMS,
     # A parameter of the measurement: it decides whether a long answer is
     # graded whole or graded cut off.
     "answer_max_tokens": FieldGroup.ARMS,

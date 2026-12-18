@@ -4,7 +4,8 @@ Both arms get one prompt and the question alone; the model searches with the
 ``web_search`` function of the Exa API engine (``llm/exa.py``). In arm A a
 search returns Exa pages only. In arm C the endpoint is searched with the
 model's query first: up to ``context_docs`` of its fragments not shown earlier
-in the same answer lead, and Exa fills the rest of ``search_tool_max_results``.
+in the same answer lead, then the same ``web_search_max_results`` Exa pages as
+in arm A.
 A fragment reads like any web result (number, title, URL, date, text): nothing
 tells the model which results came from the archive. The stored record does:
 every page keeps its ``origin``, every search the endpoint's ranks.
@@ -162,9 +163,9 @@ def tool_for(
 ) -> SearchTool:
     """The search tool of an arm: Exa alone in arm A, the endpoint first in C."""
     if mode is not ContextMode.MODEL_WITH_CONTEXT:
-        return SearchTool(total=settings.search_tool_max_results)
+        return SearchTool(web_take=settings.web_search_max_results)
     return SearchTool(
-        total=settings.search_tool_max_results,
+        web_take=settings.web_search_max_results,
         corpus=corpus_search(space, pair, pool=pool, cache=cache, settings=settings),
         corpus_take=settings.context_docs,
     )
@@ -179,11 +180,12 @@ def tool_key(
     endpoint and on the pair (its record marks the pair's source chunk).
     """
     if mode is not ContextMode.MODEL_WITH_CONTEXT:
-        return ("search_tool", mode.value, settings.search_tool_max_results)
+        return ("search_tool", mode.value, settings.web_search_max_results)
     return (
         "search_tool",
         mode.value,
-        settings.search_tool_max_results,
+        settings.web_search_max_results,
+        settings.chunks_asked(),
         space.key,
         pair.id,
         settings.context_docs,

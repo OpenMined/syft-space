@@ -87,8 +87,12 @@ class ContextSource(StrEnum):
     SEARCH_TOOL = "search_tool"
 
 
-# search_tool asks the endpoint for this many times context_docs chunks.
+# search_tool asks the endpoint for this many times context_docs chunks per
+# search the answer may make (fragments of one article are merged into one
+# result, so a search can use more chunks than it shows), at most
+# SEARCH_TOOL_MAX_CHUNKS.
 SEARCH_TOOL_DEPTH = 2
+SEARCH_TOOL_MAX_CHUNKS = 30
 
 
 class ExpectedBehavior(StrEnum):
@@ -754,7 +758,10 @@ class Settings(BaseSettings):
         default=5,
         ge=1,
         le=20,
-        description="Results per search, for the Exa engine",
+        description=(
+            "Exa results per search; with context_source search_tool, in both "
+            "arms, arm C's endpoint fragments come on top of them"
+        ),
     )
     web_search_max_calls: int = Field(
         default=3,
@@ -800,7 +807,7 @@ class Settings(BaseSettings):
         ),
     )
     exa_highlights_max_characters: int = Field(
-        default=4000,
+        default=2000,
         ge=200,
         le=20000,
         description=(
@@ -838,7 +845,10 @@ class Settings(BaseSettings):
         default=5,
         ge=1,
         le=20,
-        description="How many top chunks found to put into the arm C prompt",
+        description=(
+            "How many top chunks found to put into the arm C prompt; with "
+            "search_tool, the most endpoint fragments one search returns"
+        ),
     )
     fragment_max_chars: int = Field(
         default=2000,
@@ -849,19 +859,6 @@ class Settings(BaseSettings):
             "assembled: it decides what the model sees, not only what is kept"
         ),
     )
-    # One total for both arms, so arm C's fragments take places Exa would
-    # otherwise fill rather than adding to them.
-    search_tool_max_results: int = Field(
-        default=10,
-        ge=1,
-        le=20,
-        description=(
-            "Results one search returns with context_source search_tool, in both "
-            "arms: arm A all Exa; arm C up to context_docs endpoint fragments "
-            "first, Exa fills the rest"
-        ),
-    )
-
     # --- The request to the endpoint. The similarity threshold is an axis of
     # the measurement: at zero the endpoint returns top-k for any question,
     # including one whose answer is not in the corpus.
@@ -871,7 +868,7 @@ class Settings(BaseSettings):
         le=50,
         description=(
             "How many chunks to ask the endpoint for; search_tool asks twice "
-            "context_docs instead"
+            "context_docs per search allowed instead, at most 30"
         ),
     )
     similarity_threshold: float = Field(
@@ -1327,10 +1324,14 @@ class Settings(BaseSettings):
 
     def chunks_asked(self) -> int:
         """Chunks asked of the endpoint per search. search_tool asks twice
-        context_docs, so a fragment already shown in the answer leaves room for
-        the next one found; every other source asks retrieval_top_k."""
+        context_docs for every search the answer may make, at most
+        SEARCH_TOOL_MAX_CHUNKS, so a later search still finds fragments not
+        shown yet; every other source asks retrieval_top_k."""
         if self.context_source == ContextSource.SEARCH_TOOL:
-            return SEARCH_TOOL_DEPTH * self.context_docs
+            calls = max(1, self.web_search_max_calls)
+            return min(
+                SEARCH_TOOL_DEPTH * self.context_docs * calls, SEARCH_TOOL_MAX_CHUNKS
+            )
         return self.retrieval_top_k
 
     def search_exclusions(self) -> list[str]:
@@ -1417,13 +1418,6 @@ class Settings(BaseSettings):
                 )
                 if WebSearchEngine.EXA
                 in (self.web_search_engine, self.web_check_engine)
-                else {}
-            )
-            | (
-                # Only in the mode it applies to, so the other modes' snapshot
-                # (and resumption by it) is unchanged.
-                {"search_tool_max_results": self.search_tool_max_results}
-                if self.context_source is ContextSource.SEARCH_TOOL
                 else {}
             )
             | (

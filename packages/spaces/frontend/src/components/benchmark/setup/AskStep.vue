@@ -112,19 +112,6 @@
           :choices="CONTEXT_SOURCES"
         />
       </SettingRow>
-      <SettingRow
-        v-if="form.contextSource === SEARCH_TOOL"
-        label="Results per search, excerpts included"
-        help="The same in both modes: with your data, excerpts come first and web pages fill the rest."
-        for-id="bm-search-tool-results"
-      >
-        <NumberInput
-          id="bm-search-tool-results"
-          v-model="form.searchToolMaxResults"
-          :min="1"
-          :max="20"
-        />
-      </SettingRow>
       <SettingRow label="Longest excerpt" unit="characters" for-id="bm-fragment">
         <NumberInput
           id="bm-fragment"
@@ -190,7 +177,12 @@
       >
         <ChoiceSelect id="bm-web-engine" v-model="form.webEngine" :choices="engines" />
       </SettingRow>
-      <SettingRow label="Results per search" help="For Exa search only." for-id="bm-web-results">
+      <SettingRow
+        label="Results per search"
+        help="For Exa search only."
+        tip="With excerpts returned by web search, both modes get this many web pages per search; with your data, your archive’s excerpts come on top of them."
+        for-id="bm-web-results"
+      >
         <NumberInput id="bm-web-results" v-model="form.webMaxResults" :min="1" :max="20" />
       </SettingRow>
       <SettingRow

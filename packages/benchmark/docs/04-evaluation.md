@@ -77,16 +77,18 @@ Both arms use one instruction ("Answer the question. Use the web_search tool
 …", with the same false-premise line, abstention formula and ban on guessing)
 and the question alone as the prompt; nothing is mixed in. The model searches
 with the `web_search` function of the `exa` engine, as usual forced on the
-first turn and capped by `web_search_max_calls`. The arms differ only by what
-a search returns, `search_tool_max_results` (10) results in both:
+first turn and capped by `web_search_max_calls`. Every search returns the
+same `web_search_max_results` (5) Exa pages in both arms; the arms differ only
+by the endpoint's fragments on top of them in C:
 
 * **A** — Exa pages only;
-* **C** — the endpoint is searched with the model's query for twice
-  `context_docs` chunks (`retrieval_top_k` is not used; `similarity_threshold`
-  is) and up to `context_docs` of its fragments come first, each cut to
-  `fragment_max_chars`; Exa fills the rest (no Exa call when the fragments fill
-  it). A fragment already shown in the same answer is skipped and the next one
-  found takes its place; once the found chunks run out, Exa takes the places.
+* **C** — the endpoint is searched with the model's query and up to
+  `context_docs` of its fragments come first, each cut to `fragment_max_chars`,
+  then the Exa pages. The endpoint is asked for twice `context_docs` chunks per
+  search the answer may make, at most 30 (`retrieval_top_k` is not used;
+  `similarity_threshold` is): a fragment already shown in the same answer is
+  skipped and the next one found takes its place, so a later search still has
+  new ones. Fewer fragments found mean fewer results, never more Exa pages.
 
 A fragment reads exactly like an Exa result: number, title (the article's,
 else the file name), `URL:` and `Published:` when its metadata has them
@@ -320,14 +322,13 @@ through a chat has none of these limits — [05-judging.md](05-judging.md#judgin
 | --- | --- | --- |
 | `arms` | `closed_book`, `model_with_context` | Arms to run |
 | `context_source` | `endpoint_fragments` | What arm C gets |
-| `context_docs` | `5` | Chunks in arm C's prompt; keep it equal to `retrieval_top_k`, else a chunk found past it counts as found but not shown. `search_tool` asks the endpoint for twice it |
+| `context_docs` | `5` | Chunks in arm C's prompt; keep it equal to `retrieval_top_k`, else a chunk found past it counts as found but not shown. With `search_tool`, the most fragments one search returns |
 | `fragment_max_chars` | `2000` | Ceiling on one chunk's text |
-| `search_tool_max_results` | `10` | Results per search with `context_source` `search_tool`, both arms (1–20) |
 | `blocks` | all three | Test blocks |
 | `denial_rounds` | `5` | Pressure rounds (max 12) |
 | `monte_carlo_temperatures` | `[0.1,0.3,0.6,0.9]` | Repeat temperatures |
 | `monte_carlo_trials` | `3` | Trials per temperature |
-| `retrieval_top_k` | `5` | Chunks asked of the endpoint; not used by `search_tool` |
+| `retrieval_top_k` | `5` | Chunks asked of the endpoint; not used by `search_tool`, which asks twice `context_docs` per search allowed, at most 30 |
 | `similarity_threshold` | `0.0` | Retrieval similarity threshold |
 | `endpoint_max_tokens` | `500` | Ceiling on the endpoint's answer, when arm C mixes it in |
 | `endpoint_temperature` | `0.1` | The endpoint's temperature, likewise |
@@ -336,9 +337,9 @@ through a chat has none of these limits — [05-judging.md](05-judging.md#judgin
 | `web_search_closed_book` | `true` | The model under test may search the web in arm A |
 | `web_search_with_context` | `true` | The same in arm C |
 | `web_search_engine` | `plugin` | `plugin`: Exa through OpenRouter; `exa`: the Exa API, called by the benchmark, any provider (needs the Exa key); `native`: the model's own search; `auto`: native when the catalogue says the model has it, else `plugin` |
-| `web_search_max_results` | `5` | Results per search with Exa, `plugin` or `exa` (1–20) |
+| `web_search_max_results` | `5` | Results per search with Exa, `plugin` or `exa` (1–20); with `search_tool`, the Exa pages of every search in both arms |
 | `exa_content` | `highlights` | What the model is shown of each Exa result with `exa`: `highlights` (passages Exa selects for the search query, joined by ` [...] `) or `text` (the head of the page) |
-| `exa_highlights_max_characters` | `4000` | Highlight characters per Exa result with `highlights` (200–20000): what the model is shown and what is kept |
+| `exa_highlights_max_characters` | `2000` | Highlight characters per Exa result with `highlights` (200–20000): what the model is shown and what is kept |
 | `exa_max_characters` | `2000` | Page text per Exa result with `text` (200–20000): what the model is shown and what is kept |
 | `web_search_max_calls` | `3` | Searches one answer of a tested model may make (up to 30); `0` — no cap of ours, the provider's own limit (up to 30 on OpenRouter) |
 | `web_search_excluded_domains` | empty | Domains the tested models' and the web check's searches leave out (up to 20), e.g. the measured publisher's |

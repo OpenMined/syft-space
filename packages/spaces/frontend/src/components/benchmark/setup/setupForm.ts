@@ -282,8 +282,6 @@ export interface SetupForm {
   webMaxResults: number
   /** One of CONTEXT_SOURCES. */
   contextSource: string
-  /** Results per search when the archive comes through the search tool. */
-  searchToolMaxResults: number
   /** 0 means the provider's own limit. */
   webMaxSearches: number
   /** Comma-separated domains kept out of search. */
@@ -364,7 +362,6 @@ const BENCH_DEFAULTS = {
   web_search_engine: 'plugin',
   web_check_engine: 'plugin',
   web_search_max_results: 5,
-  search_tool_max_results: 10,
   web_search_max_calls: 3,
   manual_status_priority: 'filter',
   concurrency: 16,
@@ -504,7 +501,6 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     contextSource: CONTEXT_SOURCES.some((c) => c.value === contextSource)
       ? contextSource
       : EXCERPTS,
-    searchToolMaxResults: num(instrument, 'search_tool_max_results'),
     webMaxSearches: num(instrument, 'web_search_max_calls'),
     webExcludedDomains: strings(instrument, 'web_search_excluded_domains').join(', '),
     webMirrorDomains: strings(instrument, 'web_check_mirror_domains').join(', '),
@@ -771,16 +767,6 @@ export function buildRequest(
   i(
     'context_source',
     CONTEXT_SOURCES.some((c) => c.value === form.contextSource) ? form.contextSource : EXCERPTS,
-  )
-  i(
-    'search_tool_max_results',
-    Math.min(
-      20,
-      Math.max(
-        1,
-        Math.round(finite(form.searchToolMaxResults, BENCH_DEFAULTS.search_tool_max_results)),
-      ),
-    ),
   )
   i('web_search_excluded_domains', parseDomainList(form.webExcludedDomains))
   i('web_check_mirror_domains', parseDomainList(form.webMirrorDomains))

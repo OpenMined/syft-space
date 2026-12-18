@@ -221,20 +221,20 @@ class CorpusFound:
 class SearchTool:
     """The context source "search_tool": what one web_search call returns.
 
-    ``total`` results per search in both arms. With ``corpus`` (arm C) the
-    endpoint is searched with the model's query first and up to
-    ``corpus_take`` fragments not shown earlier in the same answer lead; Exa
-    fills the remaining places. Nothing marks a result's origin to the model.
-    Exa failures are not handed to OpenRouter's plugin: the corpus would be
-    lost and arm C would silently become arm A.
+    ``web_take`` Exa results per search in both arms. With ``corpus`` (arm C)
+    the endpoint is searched with the model's query first and up to
+    ``corpus_take`` fragments not shown earlier in the same answer lead, on top
+    of the Exa results: the arms differ only by the fragments. Nothing marks a
+    result's origin to the model. Exa failures are not handed to OpenRouter's
+    plugin: the corpus would be lost and arm C would silently become arm A.
 
     Attributes:
-        total: Results per search (``search_tool_max_results``)
+        web_take: Exa results per search (``web_search_max_results``)
         corpus: The endpoint search, query in; None — Exa alone (arm A)
         corpus_take: Fragments per search at most (``context_docs``)
     """
 
-    total: int
+    web_take: int
     corpus: Callable[[str], CorpusFound] | None = None
     corpus_take: int = 0
 
@@ -531,8 +531,8 @@ class ExaSearch:
         return found
 
     def _merged(self, query: str, tool: SearchTool) -> Found:
-        """One search of the search tool: endpoint fragments first, then Exa
-        up to ``tool.total``; no Exa call when the fragments fill it.
+        """One search of the search tool: endpoint fragments first, then
+        ``tool.web_take`` Exa results.
 
         Raises:
             CorpusSearchError: the endpoint search failed
@@ -543,19 +543,15 @@ class ExaSearch:
         if tool.corpus is not None:
             found = tool.corpus(query)
             for page in found.pages:
-                if len(corpus) >= min(tool.corpus_take, tool.total):
+                if len(corpus) >= tool.corpus_take:
                     break
                 if page.chunk_id in self.shown_chunks:
                     continue
                 corpus.append(page)
             self.shown_chunks.update(page.chunk_id for page in corpus)
             record = {**found.record, "shown": [page.chunk_id for page in corpus]}
-        remainder = tool.total - len(corpus)
-        if remainder > 0:
-            web = search(query, self.conf, self.excluded, num_results=remainder)
-        else:
-            web = Found(query=_clean(query)[:QUERY_MAX])
-        pages = web.pages[:remainder] if remainder > 0 else []
+        web = search(query, self.conf, self.excluded, num_results=tool.web_take)
+        pages = web.pages[: tool.web_take]
         for page in pages:
             page.origin = ORIGIN_WEB
         return Found(

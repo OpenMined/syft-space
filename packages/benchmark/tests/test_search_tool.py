@@ -23,6 +23,7 @@ from syft_benchmark.config import (
     SpaceConfig,
     WebSearchEngine,
 )
+from syft_benchmark.control.schemas import Instrument
 from syft_benchmark.llm import Provider, catalog, chat, cost, exa
 from syft_benchmark.llm.catalog import Catalog, ModelEntry
 from syft_benchmark.llm.errors import LLMFatalError
@@ -221,19 +222,18 @@ def _chat(fake: _Fake, monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> Any:
     )
 
 
-# --- merge order and the shared limit ----------------------------------------
+# --- merge order: fragments on top of the same Exa results --------------------
 
 
-def test_fragments_come_first_and_exa_fills_the_rest(
+def test_fragments_come_first_then_exa(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     corpus, asked = _corpus([_doc(n) for n in range(1, 7)])
     fake = _Fake([_calls("rig port"), _answer()])
-    tool = SearchTool(total=10, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=5, corpus=corpus, corpus_take=5)
     _answer_text, usage = _chat(fake, monkeypatch, search_tool=tool)
 
     assert asked == ["rig port"]
-    # Five fragments shown, so Exa is asked for the other five.
     assert [b["numResults"] for b in fake.exa_bodies] == [5]
     (search,) = usage["web_search_queries"]
     origins = [page["origin"] for page in search["results"]]
@@ -246,42 +246,39 @@ def test_fragments_come_first_and_exa_fills_the_rest(
     assert "[10] Web title 5" in text
 
 
-def test_fewer_fragments_leave_more_places_to_exa(
+def test_fewer_fragments_leave_the_exa_count_as_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     corpus, _ = _corpus([_doc(1), _doc(2)])
     fake = _Fake([_calls("rig port"), _answer()])
-    tool = SearchTool(total=10, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=5, corpus=corpus, corpus_take=5)
     _a, usage = _chat(fake, monkeypatch, search_tool=tool)
 
-    assert [b["numResults"] for b in fake.exa_bodies] == [8]
+    assert [b["numResults"] for b in fake.exa_bodies] == [5]
     results = usage["web_search_queries"][0]["results"]
-    assert [p["origin"] for p in results] == ["corpus"] * 2 + ["web"] * 8
+    assert [p["origin"] for p in results] == ["corpus"] * 2 + ["web"] * 5
 
 
-def test_no_exa_call_when_fragments_fill_the_search(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_fragments_stop_at_corpus_take(monkeypatch: pytest.MonkeyPatch) -> None:
     corpus, _ = _corpus([_doc(n) for n in range(1, 7)])
     fake = _Fake([_calls("rig port"), _answer()])
-    tool = SearchTool(total=4, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=3, corpus=corpus, corpus_take=4)
     _a, usage = _chat(fake, monkeypatch, search_tool=tool)
 
-    assert fake.exa_bodies == []
+    assert [b["numResults"] for b in fake.exa_bodies] == [3]
     results = usage["web_search_queries"][0]["results"]
-    assert [p["origin"] for p in results] == ["corpus"] * 4
-    assert usage["exa_cost_usd"] is None
+    assert [p["origin"] for p in results] == ["corpus"] * 4 + ["web"] * 3
 
 
-def test_arm_a_gets_exa_alone_with_the_shared_total(
+def test_arm_a_gets_the_same_exa_count_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Fake([_calls("rig port"), _answer()])
-    _a, usage = _chat(fake, monkeypatch, search_tool=SearchTool(total=10))
+    _a, usage = _chat(fake, monkeypatch, search_tool=SearchTool(web_take=5))
 
-    assert [b["numResults"] for b in fake.exa_bodies] == [10]
+    assert [b["numResults"] for b in fake.exa_bodies] == [5]
     results = usage["web_search_queries"][0]["results"]
-    assert len(results) == 10
+    assert len(results) == 5
     assert {p["origin"] for p in results} == {"web"}
     assert "retrieval" not in usage["web_search_queries"][0]
 
@@ -291,8 +288,8 @@ def test_excluded_domains_go_to_exa_in_both_arms(
 ) -> None:
     conf = _settings(web_search_excluded_domains=["outlet.test"])
     for tool in (
-        SearchTool(total=10),
-        SearchTool(total=10, corpus=_corpus([_doc(1)])[0], corpus_take=5),
+        SearchTool(web_take=5),
+        SearchTool(web_take=5, corpus=_corpus([_doc(1)])[0], corpus_take=5),
     ):
         fake = _Fake([_calls("rig port"), _answer()])
         _chat(fake, monkeypatch, search_tool=tool, settings=conf)
@@ -308,7 +305,7 @@ def test_fragments_read_like_web_results(monkeypatch: pytest.MonkeyPatch) -> Non
         no_url["metadata"].pop(key)
     corpus, _ = _corpus([_doc(1), no_url])
     fake = _Fake([_calls("rig port"), _answer()])
-    tool = SearchTool(total=3, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=1, corpus=corpus, corpus_take=5)
     _chat(fake, monkeypatch, search_tool=tool)
 
     (text,) = fake.tool_texts()
@@ -360,7 +357,7 @@ def test_a_fragment_shown_once_is_not_shown_again(
 ) -> None:
     corpus, asked = _corpus([_doc(n) for n in range(1, 7)])
     fake = _Fake([_calls("first"), _calls("second"), _answer()])
-    tool = SearchTool(total=10, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=5, corpus=corpus, corpus_take=5)
     _a, usage = _chat(fake, monkeypatch, search_tool=tool)
 
     assert asked == ["first", "second"]
@@ -368,10 +365,10 @@ def test_a_fragment_shown_once_is_not_shown_again(
     assert [p.get("chunk_id") for p in first["results"][:5]] == [
         f"chunk-{n}" for n in range(1, 6)
     ]
-    # The second search finds the same six: only the sixth is new, Exa the rest.
+    # The second search finds the same six: only the sixth is new.
     corpus_second = [p for p in second["results"] if p["origin"] == "corpus"]
     assert [p["chunk_id"] for p in corpus_second] == ["chunk-6"]
-    assert [b["numResults"] for b in fake.exa_bodies] == [5, 9]
+    assert [b["numResults"] for b in fake.exa_bodies] == [5, 5]
     assert second["retrieval"]["shown"] == ["chunk-6"]
 
 
@@ -383,7 +380,7 @@ def test_a_model_without_tools_gets_the_merge_in_the_prompt(
 ) -> None:
     corpus, asked = _corpus([_doc(1), _doc(2)])
     fake = _Fake([_answer()])
-    tool = SearchTool(total=5, corpus=corpus, corpus_take=5)
+    tool = SearchTool(web_take=3, corpus=corpus, corpus_take=5)
     _a, usage = _chat(fake, monkeypatch, search_tool=tool, model=NO_TOOLS)
 
     assert asked == ["What port does the rig use?"]
@@ -405,7 +402,7 @@ def test_a_failed_endpoint_search_fails_the_call(
         raise CorpusSearchError("the endpoint search failed: HTTP 500")
 
     fake = _Fake([_calls("rig port"), _answer()])
-    tool = SearchTool(total=10, corpus=broken, corpus_take=5)
+    tool = SearchTool(web_take=5, corpus=broken, corpus_take=5)
     with pytest.raises(CorpusSearchError):
         _chat(fake, monkeypatch, search_tool=tool)
     assert len(fake.llm_bodies) == 1  # no retry, no plugin
@@ -416,7 +413,7 @@ def test_a_failed_exa_does_not_fall_back_to_the_plugin(
 ) -> None:
     fake = _Fake([_calls("rig port"), _answer()], exa_status=400)
     with pytest.raises(exa.ExaError):
-        _chat(fake, monkeypatch, search_tool=SearchTool(total=10))
+        _chat(fake, monkeypatch, search_tool=SearchTool(web_take=5))
     assert all("plugins" not in body for body in fake.llm_bodies)
 
 
@@ -430,7 +427,7 @@ def test_the_tool_needs_the_exa_engine(monkeypatch: pytest.MonkeyPatch) -> None:
             settings=_settings(),
             web_search=True,
             web_search_engine="plugin",
-            search_tool=SearchTool(total=10),
+            search_tool=SearchTool(web_take=5),
             role=cost.SUBJECTS,
         )
 
@@ -795,10 +792,12 @@ def test_the_search_tool_prompt_shares_the_arms_form() -> None:
     assert "web_search" in SEARCH_TOOL_SYSTEM
 
 
-def test_the_snapshot_of_other_modes_is_unchanged() -> None:
-    plain = _settings(context_source=ContextSource.ENDPOINT_FRAGMENTS)
-    assert "search_tool_max_results" not in plain.measurement_params()
-    assert _settings().measurement_params()["search_tool_max_results"] == 10
+def test_a_stored_target_with_the_retired_result_limit_still_reads() -> None:
+    instrument = Instrument.model_validate(
+        {"context_source": "search_tool", "search_tool_max_results": 10}
+    )
+    assert instrument.overrides() == {"context_source": "search_tool"}
+    assert "search_tool_max_results" not in _settings().measurement_params()
 
 
 def test_exa_alone_keeps_its_own_result_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -811,13 +810,25 @@ def test_exa_alone_keeps_its_own_result_count(monkeypatch: pytest.MonkeyPatch) -
     assert text.startswith("[1] Web title 1\nURL: https://site1.test/a\n")
 
 
-def test_search_tool_asks_the_endpoint_for_twice_context_docs() -> None:
-    """search_tool's depth follows context_docs; other sources keep retrieval_top_k."""
+def test_search_tool_depth_grows_with_the_searches_allowed() -> None:
+    """Twice context_docs per search allowed, at most 30; other sources keep
+    retrieval_top_k."""
+
+    def depth(**kw: Any) -> int:
+        return Settings(context_source=ContextSource.SEARCH_TOOL, **kw).chunks_asked()
+
+    assert depth(context_docs=4, web_search_max_calls=1) == 8
+    assert depth(context_docs=4, web_search_max_calls=3) == 24
+    assert depth(context_docs=5, web_search_max_calls=3) == 30
+    assert depth(context_docs=5, web_search_max_calls=10) == 30
+    assert depth(context_docs=5, web_search_max_calls=0) == 10
     tool = Settings(
-        context_source=ContextSource.SEARCH_TOOL, context_docs=4, retrieval_top_k=7
+        context_source=ContextSource.SEARCH_TOOL,
+        context_docs=4,
+        retrieval_top_k=7,
+        web_search_max_calls=3,
     )
-    assert tool.chunks_asked() == 8
-    assert tool.measurement_params()["retrieval_top_k"] == 8
+    assert tool.measurement_params()["retrieval_top_k"] == 24
     fragments = Settings(
         context_source=ContextSource.ENDPOINT_FRAGMENTS,
         context_docs=4,
