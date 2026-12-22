@@ -79,14 +79,6 @@ from syft_benchmark.report.job_params import (
     window_days_of,
 )
 from syft_benchmark.report.metrics import accuracy_by_temperature, held_by_round
-from syft_benchmark.report.paired_interval import (
-    BOTH,
-    NEITHER,
-    ONLY_ALONE,
-    ONLY_WITH,
-    PAIR_KEYS,
-    lift_range,
-)
 from syft_benchmark.retrieval import archive_search
 from syft_benchmark.retrieval.answer_hit import answer_shown
 from syft_benchmark.retrieval.arm_c import SHOWN_KEY, Shown, shown_of
@@ -97,7 +89,7 @@ from syft_benchmark.runs.regrade import REGRADE_KEY
 
 # Bump on any change to what the payload holds or how it is computed: cached
 # rows of another version are recomputed on the next read.
-AGGREGATE_VERSION = 24
+AGGREGATE_VERSION = 23
 
 TRICK_GENERATOR = "unanswerable_property"
 
@@ -621,23 +613,10 @@ def _count_arms(
     into["right_with"] += with_ == CORRECT
     into["web_alone"] += raw_alone == WEB_SOURCED
     into["web_with"] += raw_with == WEB_SOURCED
-    if alone in OUTCOMES and with_ in OUTCOMES:
-        into[_PAIR_OF[(alone == CORRECT, with_ == CORRECT)]] += 1
-
-
-# (right alone, right with) of a question graded in both arms -> its pair key,
-# the counts the lift's likely range is computed from.
-_PAIR_OF = {
-    (True, True): BOTH,
-    (True, False): ONLY_ALONE,
-    (False, True): ONLY_WITH,
-    (False, False): NEITHER,
-}
 
 
 def _arm_figures(counts: Counter[str]) -> dict[str, Any]:
-    """A breakdown row's figures: rates over the graded answers, the lift and
-    its likely range (``lift_range``)."""
+    """A breakdown row's figures: rates over the graded answers, the lift."""
     r_alone = rate(counts["right_alone"], counts["graded_alone"])
     r_with = rate(counts["right_with"], counts["graded_with"])
     return {
@@ -649,7 +628,6 @@ def _arm_figures(counts: Counter[str]) -> dict[str, Any]:
         "rate_alone": r_alone,
         "rate_with": r_with,
         "lift": lift(r_alone, r_with),
-        **lift_range(counts),
         "web_alone": counts["web_alone"],
         "web_with": counts["web_with"],
     }
@@ -677,8 +655,6 @@ class Core:
     reports: list[dict[str, Any]]
     summary_models: list[dict[str, Any]]
     lifts: list[int]
-    # Material type -> every model's paired counts (``PAIR_KEYS``), pooled.
-    material_pairs: dict[str, Counter[str]]
     counted_pairs: list[Any]
     index: list[dict[str, Any]]
     # ``method`` without the article window.
@@ -766,7 +742,6 @@ def aggregate_core(
     profile = next((p.profile for p in run_params if p.profile), None)
 
     reports: list[dict[str, Any]] = []
-    material_pairs: dict[str, Counter[str]] = defaultdict(Counter)
     for model in models:
         raw = {
             (arm, qa): direct.get((model, arm, qa)) for arm in ARMS for qa in all_ids
@@ -780,6 +755,14 @@ def aggregate_core(
             ALONE: _tally(alone[qa] for qa in asked_ids),
             WITH: _tally(with_[qa] for qa in asked_ids),
         }
+        figures = _figures(model, len(asked_ids), tally)
+        figures["regrade"] = _regrade(regraded.get(model))
+        figures["searches"] = {
+            arm: _searches(searched.get((model, arm), [])) for arm in ARMS
+        }
+        if figures["technical"] and model in errors:
+            figures["failure"] = failure_of(errors[model], figures["technical"])
+
         groups = dict.fromkeys(GROUPS, 0)
         kinds: dict[str, Counter[str]] = defaultdict(Counter)
         by_type: dict[str, Counter[str]] = defaultdict(Counter)
@@ -797,20 +780,6 @@ def aggregate_core(
             {"material_type": code, **_arm_figures(t)} for code, t in by_type.items()
         ]
         type_rows.sort(key=lambda t: _material_order(t["material_type"], t["asked"]))
-        for code, t in by_type.items():
-            material_pairs[code].update({k: t[k] for k in PAIR_KEYS})
-
-        # Each question is of one kind: the kinds add up to the model's pairs.
-        paired: Counter[str] = Counter()
-        for k in kinds.values():
-            paired.update(k)
-        figures = _figures(model, len(asked_ids), tally, paired)
-        figures["regrade"] = _regrade(regraded.get(model))
-        figures["searches"] = {
-            arm: _searches(searched.get((model, arm), [])) for arm in ARMS
-        }
-        if figures["technical"] and model in errors:
-            figures["failure"] = failure_of(errors[model], figures["technical"])
 
         reports.append(
             {
@@ -893,7 +862,6 @@ def aggregate_core(
         reports=reports,
         summary_models=summary_models,
         lifts=lifts,
-        material_pairs=dict(material_pairs),
         counted_pairs=counted_pairs,
         index=index,
         method=method,
@@ -916,9 +884,8 @@ def material_breakdown(
     records; None — none kept), questions ``written`` and ``kept`` — not
     rejected by a check — with ``yield`` = kept / written (None — the jobs
     wrote none), and the figures over the asked questions (``asked``, rates
-    and ``lift`` over every model's counted answers). The lift's likely range
-    treats each model's answer to a question as its own pair. Empty when no
-    type was named anywhere.
+    and ``lift`` over every model's counted answers). Empty when no type was
+    named anywhere.
     """
     records = [r for job in jobs for r in article_records(job)]
     articles = Counter(str(r.get(material.META) or material.UNKNOWN) for r in records)
@@ -969,7 +936,6 @@ def material_breakdown(
                 "rate_alone": r_alone,
                 "rate_with": r_with,
                 "lift": lift(r_alone, r_with),
-                **lift_range(core.material_pairs.get(code, {})),
             }
         )
     rows.sort(
@@ -1180,13 +1146,8 @@ def _repeats(
 
 
 def _figures(
-    model: str,
-    asked: int,
-    tally: dict[str, dict[str, int]],
-    pairs: Counter[str],
+    model: str, asked: int, tally: dict[str, dict[str, int]]
 ) -> dict[str, Any]:
-    """A model's figures; ``pairs`` holds its paired counts (``_count_arms``)
-    for the lift's likely range."""
     alone, with_ = tally[ALONE], tally[WITH]
     rate_alone = rate(alone["correct"], alone["graded"])
     rate_with = rate(with_["correct"], with_["graded"])
@@ -1200,7 +1161,6 @@ def _figures(
         "rate_alone": rate_alone,
         "rate_with": rate_with,
         "lift": lift(rate_alone, rate_with),
-        **lift_range(pairs),
         "made_up_alone": rate(alone["hallucinate"], alone["graded"]),
         "made_up_with": rate(with_["hallucinate"], with_["graded"]),
         "pending": alone["pending"] + with_["pending"],
@@ -1243,8 +1203,6 @@ FIGURE_KEYS = (
     "rate_alone",
     "rate_with",
     "lift",
-    "lift_low",
-    "lift_high",
     "made_up_alone",
     "made_up_with",
     "pending",

@@ -15,9 +15,7 @@ from syft_benchmark.report.run_document import build_summary, headline, model_na
 SECRET = "SECRET QUESTION TEXT"
 
 
-def _model(
-    model: str, alone: float, with_: float, *, span: tuple[int, int] | None = None
-) -> dict[str, Any]:
+def _model(model: str, alone: float, with_: float) -> dict[str, Any]:
     row: dict[str, Any] = {
         "model": model,
         "asked": 50,
@@ -46,8 +44,6 @@ def _model(
         "searches": {"alone": {"answers": 50}, "with": {"answers": 50}},
         "checks": {"challenged": 0, "repeated": 0},
     }
-    if span:
-        row["lift_low"], row["lift_high"] = span
     return row
 
 
@@ -64,7 +60,7 @@ def _report(**extra: Any) -> dict[str, Any]:
             "trick": 20,
         },
         "models": [
-            _model("anthropic/claude-opus-4.8", 0.52, 0.74, span=(15, 29)),
+            _model("anthropic/claude-opus-4.8", 0.52, 0.74),
             _model("openai/gpt-5.1", 0.50, 0.60),
         ],
         "materials": [
@@ -135,21 +131,14 @@ def test_the_headline_speaks_plainly() -> None:
     assert headline(_report()) == (
         "With your data, the 2 models answered 67% of questions correctly on "
         "average, against 51% on their own: 16 points more. The biggest gain: "
-        "Claude Opus 4.8, +22 points (likely 15 to 29)."
+        "Claude Opus 4.8, +22 points."
     )
-    one = _report(models=[_model("openai/gpt-5.1", 0.52, 0.74, span=(15, 29))])
+    one = _report(models=[_model("openai/gpt-5.1", 0.52, 0.74)])
     assert headline(one) == (
         "With your data, GPT-5.1 answered 74% of questions correctly, against "
-        "52% on its own: 22 points more (likely 15 to 29)."
+        "52% on its own: 22 points more."
     )
     assert headline(_report(models=[])) is None
-
-
-def test_a_missing_lift_range_draws_no_range_and_says_nothing_of_it() -> None:
-    report = _report(models=[_model("openai/gpt-5.1", 0.5, 0.7)])
-    text = _text(build_summary(report, title="t"))
-    assert "likely" not in text
-    assert "+20" in text
 
 
 def test_no_question_text_gets_in() -> None:

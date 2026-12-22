@@ -241,8 +241,6 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
     assert (m1["right_with"], m1["graded_with"]) == (4, 5)
     assert m1["rate_alone"] == 0.5 and m1["rate_with"] == 0.8
     assert m1["lift"] == 30
-    # Over the 4 questions graded in both arms: 2 right in both, 2 fixed.
-    assert (m1["lift_low"], m1["lift_high"]) == (-10, 85)
     assert m1["made_up_alone"] == 0.25 and m1["made_up_with"] == 0.2
     assert m1["tally"]["alone"]["abstain"] == 1
     assert m1["groups"] == {"fixed": 2, "either": 2, "still": 0, "worse": 0}

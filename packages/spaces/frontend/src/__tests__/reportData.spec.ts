@@ -3,7 +3,7 @@ import { effectScope, nextTick } from 'vue'
 import type { BenchmarkRunList } from '@/api/types'
 import { dispositionFileName } from '@/api/endpoints/benchmarks'
 import { heldOf, progressText } from '@/components/benchmark/report/selectors'
-import { likelyText, points, pointsRange, shortStamp } from '@/components/benchmark/report/figures'
+import { points, pointsRange, shortStamp } from '@/components/benchmark/report/figures'
 import { modelName, vendorName, verdictLabel } from '@/components/benchmark/report/labels'
 import { progress, runReport, runSummary } from './reportFixtures'
 
@@ -67,9 +67,6 @@ describe('labels and formatting', () => {
     expect(points(null)).toBe('—')
     expect(pointsRange(47, 70)).toBe('+47 to +70')
     expect(pointsRange(50, 50)).toBe('+50')
-    expect(likelyText(-4, 22)).toBe('likely −4 to +22')
-    expect(likelyText(null, 22)).toBeNull()
-    expect(likelyText(undefined, undefined)).toBeNull()
   })
 
   it('reads rounds held', () => {

@@ -19,7 +19,6 @@ import {
   engineChoices,
   exaProblemsOf,
   exclusionGapsOf,
-  explainsOn,
   formFromTarget,
   fromPercent,
   parseNumberList,
@@ -27,10 +26,10 @@ import {
   runProblemsOf,
   runSummary,
   sameRequest,
-  searchesWithExa,
-  SEARCH_ENGINES,
   storedRequest,
   toPercent,
+  WEB_CHECK_ENGINES,
+  WEB_ENGINES,
   windowDaysParam,
 } from '@/components/benchmark/setup/setupForm'
 import type { BenchmarkTarget } from '@/api/types'
@@ -530,50 +529,17 @@ describe('web search settings', () => {
     expect(exclusionGapsOf(form)).toEqual([])
   })
 
-  it('uses one engine for the web check and the tested models', () => {
-    const target = makeTarget({
-      instrument: { web_search_engine: 'exa', web_check_engine: 'plugin' },
-    })
+  it('keeps the web check engine apart from the tested models', () => {
+    const target = makeTarget({ instrument: { web_check_engine: 'exa' } })
     const form = formFromTarget(target, KEYS)
-    expect(form.webEngine).toBe('exa')
-    form.webEngine = 'native'
+    expect(form.webCheckEngine).toBe('exa')
+    expect(form.webEngine).toBe('plugin')
+    form.webCheckEngine = 'native'
     expect(buildRequest(target, form, KEYS).instrument).toMatchObject({
       web_check_engine: 'native',
-      web_search_engine: 'native',
+      web_search_engine: 'plugin',
     })
-  })
-
-  it('reads the web check engine when the tested models are on auto', () => {
-    const auto = makeTarget({ instrument: { web_search_engine: 'auto', web_check_engine: 'exa' } })
-    expect(formFromTarget(auto, KEYS).webEngine).toBe('exa')
-    const both = makeTarget({ instrument: { web_search_engine: 'auto', web_check_engine: 'x' } })
-    expect(formFromTarget(both, KEYS).webEngine).toBe('plugin')
-  })
-
-  it('stores the web check searches per question at 1..30, 3 by default', () => {
-    const target = makeTarget()
-    const form = formFromTarget(target, KEYS)
-    expect(form.webCheckSearches).toBe(3)
-    form.webCheckSearches = 0
-    expect(buildRequest(target, form, KEYS).instrument!.web_check_max_calls).toBe(1)
-    form.webCheckSearches = 99
-    expect(buildRequest(target, form, KEYS).instrument!.web_check_max_calls).toBe(30)
-    const saved = makeTarget({ instrument: { web_check_max_calls: 5 } })
-    expect(formFromTarget(saved, KEYS).webCheckSearches).toBe(5)
-  })
-
-  it('offers a result count only for the Exa engines', () => {
-    expect(searchesWithExa({ webEngine: 'exa' })).toBe(true)
-    expect(searchesWithExa({ webEngine: 'plugin' })).toBe(true)
-    expect(searchesWithExa({ webEngine: 'native' })).toBe(false)
-  })
-
-  it('knows when the explanation kind is on', () => {
-    const form = formFromTarget(makeTarget(), KEYS)
-    expect(explainsOn(form, ['tiered_explanation'])).toBe(true)
-    form.disabledKinds = ['tiered_explanation']
-    expect(explainsOn(form, ['tiered_explanation'])).toBe(false)
-    expect(explainsOn({ disabledKinds: [] }, ['qa'])).toBe(false)
+    expect(formFromTarget(makeTarget(), KEYS).webCheckEngine).toBe('plugin')
   })
 
   it('offers the Exa API only when the benchmark has its key', () => {
@@ -581,20 +547,22 @@ describe('web search settings', () => {
       web_search_engines: ['auto', 'native', 'plugin'],
       exa_unavailable: 'EXA_API_KEY is not set',
     }
-    const off = engineChoices(SEARCH_ENGINES, missing).find((c) => c.value === 'exa')!
+    const off = engineChoices(WEB_ENGINES, missing).find((c) => c.value === 'exa')!
     expect(off.disabled).toBe(true)
     expect(off.label).toContain('EXA_API_KEY is not set')
     const on = { web_search_engines: ['auto', 'native', 'plugin', 'exa'], exa_unavailable: null }
-    expect(engineChoices(SEARCH_ENGINES, on).find((c) => c.value === 'exa')!.disabled).toBeFalsy()
+    expect(
+      engineChoices(WEB_CHECK_ENGINES, on).find((c) => c.value === 'exa')!.disabled,
+    ).toBeFalsy()
     // An older benchmark that does not list its engines cannot run it either.
-    expect(engineChoices(SEARCH_ENGINES, {}).find((c) => c.value === 'exa')!.disabled).toBe(true)
+    expect(engineChoices(WEB_ENGINES, {}).find((c) => c.value === 'exa')!.disabled).toBe(true)
   })
 
   it('will not save the Exa API engine without its key', () => {
     const form = formFromTarget(makeTarget(), KEYS)
     const missing = { exa_unavailable: 'EXA_API_KEY is not set' }
     expect(exaProblemsOf(form, missing)).toEqual([])
-    form.webEngine = 'exa'
+    form.webCheckEngine = 'exa'
     expect(exaProblemsOf(form, missing)).toEqual([
       "Exa API search can't run: EXA_API_KEY is not set.",
     ])

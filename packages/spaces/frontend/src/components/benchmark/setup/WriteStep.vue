@@ -99,6 +99,14 @@
         <NumberInput id="bm-coverage" v-model="form.answerCoverage" :min="0" :max="100" :step="5" />
       </SettingRow>
       <SettingRow
+        label="Question writer searches the web"
+        help="Off keeps the writer to your articles."
+        for-id="bm-web-writer"
+      >
+        <Checkbox id="bm-web-writer" v-model="form.webWriter" />
+        <span class="text-sm">On</span>
+      </SettingRow>
+      <SettingRow
         label="Check names in questions"
         help="Drops a question whose person or company can’t be identified from the question alone."
         for-id="bm-entity-check"

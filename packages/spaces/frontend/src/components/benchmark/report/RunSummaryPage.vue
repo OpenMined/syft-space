@@ -177,10 +177,9 @@
               </span>
             </span>
           </span>
-          <span class="flex flex-col items-end md:w-32" data-testid="model-lift">
+          <span class="flex flex-col items-end md:w-24">
             <b class="text-xl font-semibold text-primary tabular-nums">{{ points(m.lift) }}</b>
             <span class="text-xs text-muted-foreground">points</span>
-            <LiftRange :low="m.lift_low" :high="m.lift_high" :focusable="false" />
           </span>
           <ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </RouterLink>
@@ -319,7 +318,6 @@ import { Button } from '@/components/ui/button'
 import { apiErrorDetail } from '@/lib/errors'
 import Hint from '../Hint.vue'
 import AlertBadge from './AlertBadge.vue'
-import LiftRange from './LiftRange.vue'
 import { useReport, useRun } from './context'
 import { useDetails } from './details/useDetails'
 import { barWidth, count, DASH, dayTime, points, utcStamp } from './figures'
@@ -382,8 +380,7 @@ const lead = computed(() => {
   if (!lifts.length) return tail
   const lo = bare(Math.min(...lifts))
   const hi = bare(Math.max(...lifts))
-  const added = lo === hi ? `${lo} points` : `${lo} to ${hi} points across the models`
-  return `Your data added ${added}. ${tail}`
+  return `Your data added ${lo === hi ? lo : `${lo} to ${hi}`} points. ${tail}`
 })
 
 function ofText(right: number, graded: number): string {

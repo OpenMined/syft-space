@@ -160,18 +160,13 @@ def paired(
     return _save(fig)
 
 
-def lifts(
-    labels: Sequence[str],
-    values: Sequence[float | None],
-    ranges: Sequence[tuple[float, float] | None],
-) -> bytes:
-    """Lift in points per row, from zero; a thin line spans its likely range
-    where one is known. A loss is orange."""
+def lifts(labels: Sequence[str], values: Sequence[float | None]) -> bytes:
+    """Lift in points per row, from zero. A loss is orange."""
     font = _font()
     fig = _canvas(len(labels))
     axes = fig.add_subplot()
     ends = [0.0]
-    for index, (value, span) in enumerate(zip(values, ranges, strict=True)):
+    for index, value in enumerate(values):
         if value is None:
             axes.text(
                 0,
@@ -185,28 +180,17 @@ def lifts(
             continue
         colour = WITH_COLOUR if value >= 0 else LOSS_COLOUR
         axes.barh([index], [value], height=0.56, color=colour)
-        ends.extend([value, *(span or ())])
-        if span is not None:
-            low, high = span
-            axes.plot([low, high], [index, index], color=INK, linewidth=1.3)
-            for x in (low, high):
-                axes.plot(
-                    [x, x], [index - 0.13, index + 0.13], color=INK, linewidth=1.3
-                )
+        ends.append(value)
     reach = max(max(abs(e) for e in ends), 5.0)
     pad = reach * 0.04
-    for index, (value, span) in enumerate(zip(values, ranges, strict=True)):
+    for index, value in enumerate(values):
         if value is None:
             continue
         right = value >= 0
-        edge = (
-            (max(value, span[1]) if right else min(value, span[0])) if span else value
-        )
-        text = _points_text(value)
         axes.text(
-            edge + (pad if right else -pad),
+            value + (pad if right else -pad),
             index,
-            text,
+            _points_text(value),
             va="center",
             ha="left" if right else "right",
             fontsize=_FONT_SIZE,

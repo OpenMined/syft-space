@@ -87,35 +87,19 @@ export function combinePeriodsOf(
 /** The search engine that calls the Exa API from the benchmark itself. */
 export const EXA_API = 'exa'
 
-/** One engine for every role that searches: the web check, tested models, writer and judges. */
-export const SEARCH_ENGINES: Choice[] = [
-  { value: EXA_API, label: 'Exa API (direct)' },
+export const WEB_ENGINES: Choice[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'native', label: 'Built-in' },
   { value: 'plugin', label: 'Exa via OpenRouter' },
-  { value: 'native', label: 'Each model’s own search' },
+  { value: EXA_API, label: 'Exa API (direct)' },
 ]
 
-/** Engines that take a result count: both are Exa. */
-const EXA_ENGINES = new Set([EXA_API, 'plugin'])
-
-export function searchesWithExa(form: Pick<SetupForm, 'webEngine'>): boolean {
-  return EXA_ENGINES.has(form.webEngine)
-}
-
-function knownEngine(value: string): boolean {
-  return SEARCH_ENGINES.some((e) => e.value === value)
-}
-
-/**
- * The one engine the page shows. The tested models' engine wins; their "auto"
- * (built-in where the model has it), which the web check can't take, gives way
- * to the web check's.
- */
-function engineOf(instrument: BenchmarkLayer): string {
-  const subjects = str(instrument, 'web_search_engine', BENCH_DEFAULTS.web_search_engine)
-  if (knownEngine(subjects)) return subjects
-  const check = str(instrument, 'web_check_engine', BENCH_DEFAULTS.web_check_engine)
-  return knownEngine(check) ? check : BENCH_DEFAULTS.web_check_engine
-}
+/** The web check names its engine: no "auto". */
+export const WEB_CHECK_ENGINES: Choice[] = [
+  { value: 'plugin', label: 'Exa via OpenRouter' },
+  { value: 'native', label: 'Built-in' },
+  { value: EXA_API, label: 'Exa API (direct)' },
+]
 
 /** Why the Exa API engine can't be used here; null when it can. */
 export function exaUnavailable(caps: BenchmarkCapabilities | null | undefined): string | null {
@@ -137,32 +121,12 @@ export function engineChoices(
 
 /** Why the page can't be saved with the Exa API engine; empty when it can. */
 export function exaProblemsOf(
-  form: Pick<SetupForm, 'webEngine'>,
+  form: Pick<SetupForm, 'webEngine' | 'webCheckEngine'>,
   caps: BenchmarkCapabilities | null | undefined,
 ): string[] {
   const reason = exaUnavailable(caps)
-  if (!reason || form.webEngine !== EXA_API) return []
+  if (!reason || (form.webEngine !== EXA_API && form.webCheckEngine !== EXA_API)) return []
   return [`Exa API search can't run: ${reason}.`]
-}
-
-// --- sections ---------------------------------------------------------------
-
-/** The page's sections: an overview, the pipeline's five steps, then what the whole run shares. */
-export type SectionId =
-  | 'overview'
-  | 'articles'
-  | 'questions'
-  | 'webcheck'
-  | 'models'
-  | 'grading'
-  | 'search'
-  | 'checks'
-  | 'limits'
-
-/** Something to fix, and the section it is fixed in. */
-export interface Problem {
-  section: SectionId
-  text: string
 }
 
 /** Who settles a question the user returned by hand. */
@@ -187,7 +151,7 @@ export const JUDGE_REASONING: Choice[] = [
   { value: 'default', label: 'Model default' },
 ]
 
-export const MAX_JUDGES = 3
+const MAX_JUDGES = 3
 
 /** Settings the page does not show; every save keeps them at these values. */
 const FIXED_INSTRUMENT: BenchmarkInstrumentLayer = {
@@ -256,8 +220,6 @@ export function parseDomainList(text: string): string[] {
 export interface SetupForm {
   enabled: boolean
   collection: string
-  /** The preset the settings started from: a built-in key or a saved preset's id; '' — none. */
-  preset: string
   schedule: string
   scheduleAt: string
   /** Periods whose finished runs are combined; empty — off. */
@@ -296,16 +258,15 @@ export interface SetupForm {
   webCheckPanel: string[]
   /** 'flag' | 'reject'. */
   webDisagreement: string
-  /** Searches the web check model may make per question. */
-  webCheckSearches: number
   // step 4
   models: string[]
   challenge: boolean
   repeat: boolean
   webAlone: boolean
   webWithData: boolean
-  /** The search engine of every role, the web check included. */
   webEngine: string
+  /** The web check's search engine. */
+  webCheckEngine: string
   webMaxResults: number
   /** 0 means the provider's own limit. */
   webMaxSearches: number
@@ -387,7 +348,6 @@ const BENCH_DEFAULTS = {
   web_check_engine: 'plugin',
   web_search_max_results: 5,
   web_search_max_calls: 1,
-  web_check_max_calls: 3,
   manual_status_priority: 'filter',
   concurrency: 16,
   judge_temperature: 0,
@@ -468,6 +428,8 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
   const judges = judgesOf(instrument)
   const policy = str(instrument, 'judge_policy')
   const temperatures = instrument.monte_carlo_temperatures ?? FALLBACK.monte_carlo_temperatures
+  const engine = str(instrument, 'web_search_engine', BENCH_DEFAULTS.web_search_engine)
+  const checkEngine = str(instrument, 'web_check_engine', BENCH_DEFAULTS.web_check_engine)
   const priority = str(instrument, 'manual_status_priority')
   const reasoning = str(instrument, 'judge_reasoning_effort', BENCH_DEFAULTS.judge_reasoning_effort)
   const judgeTemperature = instrument.judge_temperature
@@ -475,7 +437,6 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
   return {
     enabled: target.enabled,
     collection: target.collection ?? '',
-    preset: target.preset ?? '',
     schedule: target.schedule ?? '',
     scheduleAt: target.schedule_at ?? '',
     combinePeriods: combinePeriodsOf(target.combine_periods),
@@ -506,14 +467,18 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
     manualPriority: priority === 'manual' ? 'manual' : 'filter',
     webCheckPanel: strings(instrument, 'web_check_panel'),
     webDisagreement: str(instrument, 'web_check_disagreement') === 'reject' ? 'reject' : 'flag',
-    webCheckSearches: num(instrument, 'web_check_max_calls'),
 
     models: strings(instrument, 'subject_models'),
     challenge: blocks.includes('denial_loop'),
     repeat: blocks.includes('monte_carlo'),
     webAlone: bool(instrument, 'web_search_closed_book'),
     webWithData: bool(instrument, 'web_search_with_context'),
-    webEngine: engineOf(instrument),
+    webEngine: WEB_ENGINES.some((e) => e.value === engine)
+      ? engine
+      : BENCH_DEFAULTS.web_search_engine,
+    webCheckEngine: WEB_CHECK_ENGINES.some((e) => e.value === checkEngine)
+      ? checkEngine
+      : BENCH_DEFAULTS.web_check_engine,
     webMaxResults: num(instrument, 'web_search_max_results'),
     webMaxSearches: num(instrument, 'web_search_max_calls'),
     webExcludedDomains: strings(instrument, 'web_search_excluded_domains').join(', '),
@@ -565,37 +530,23 @@ function activeJudges(form: SetupForm): string[] {
   return form.judges.slice(0, form.judgeCount).filter(Boolean)
 }
 
-/** The kind whose answers are graded on the facts they cover. */
-export const EXPLAIN_KIND = 'tiered_explanation'
-
-/** Whether the "Facts an explanation must cover" setting does anything. */
-export function explainsOn(form: Pick<SetupForm, 'disabledKinds'>, kinds: string[]): boolean {
-  return kinds.includes(EXPLAIN_KIND) && !form.disabledKinds.includes(EXPLAIN_KIND)
-}
-
 export function enabledKindCount(form: SetupForm, kinds: string[]): number {
   return kinds.filter((key) => !form.disabledKinds.includes(key)).length
 }
 
-/** Why the page cannot be saved as it stands, by section; empty when it can. */
-export function sectionProblemsOf(form: SetupForm, kinds: string[]): Problem[] {
-  const problems: Problem[] = []
-  const add = (section: SectionId, text: string) => problems.push({ section, text })
-  if (enabledKindCount(form, kinds) < 1) add('questions', 'Tick at least one kind of question.')
-  if (!form.models.length) add('models', 'Add at least one model to test.')
-  for (let slot = 0; slot < form.judgeCount; slot++) {
-    if (!form.judges[slot]) add('grading', `Pick Judge ${slot + 1}.`)
-  }
-  if (form.repeat && !parseNumberList(form.repeatSettings)) {
-    add('checks', 'Repeat settings must be numbers separated by commas.')
-  }
-  if (!(form.writeAtMost >= 1)) add('questions', 'Write at most needs a number of 1 or more.')
-  return problems
-}
-
 /** Why the page cannot be saved as it stands; empty when it can. */
 export function problemsOf(form: SetupForm, kinds: string[]): string[] {
-  return sectionProblemsOf(form, kinds).map((p) => p.text)
+  const problems: string[] = []
+  if (enabledKindCount(form, kinds) < 1) problems.push('Tick at least one kind of question.')
+  if (!form.models.length) problems.push('Add at least one model to test.')
+  for (let slot = 0; slot < form.judgeCount; slot++) {
+    if (!form.judges[slot]) problems.push(`Pick Judge ${slot + 1}.`)
+  }
+  if (form.repeat && !parseNumberList(form.repeatSettings)) {
+    problems.push('Repeat settings must be numbers separated by commas.')
+  }
+  if (!(form.writeAtMost >= 1)) problems.push('Write at most needs a number of 1 or more.')
+  return problems
 }
 
 /** Companies whose built-in search leaves out excluded domains, and how many it takes. */
@@ -750,15 +701,17 @@ export function buildRequest(
   i('entity_check', form.entityCheck)
   i('quality_check', form.qualityCheck)
   i('web_search_judge', form.webJudges)
-  const engine = knownEngine(form.webEngine) ? form.webEngine : engineOf(effInstr)
-  i('web_search_engine', engine)
-  i('web_check_engine', engine)
   i(
-    'web_check_max_calls',
-    Math.min(
-      WEB_SEARCHES_MAX,
-      Math.max(1, Math.round(finite(form.webCheckSearches, num(effInstr, 'web_check_max_calls')))),
-    ),
+    'web_search_engine',
+    WEB_ENGINES.some((e) => e.value === form.webEngine)
+      ? form.webEngine
+      : BENCH_DEFAULTS.web_search_engine,
+  )
+  i(
+    'web_check_engine',
+    WEB_CHECK_ENGINES.some((e) => e.value === form.webCheckEngine)
+      ? form.webCheckEngine
+      : BENCH_DEFAULTS.web_check_engine,
   )
   i(
     'web_search_max_results',
@@ -814,7 +767,6 @@ export function buildRequest(
     // The hour only means anything to a daily schedule.
     schedule_at: form.schedule === '24h' ? form.scheduleAt.trim() : '',
     combine_periods: combinePeriodsOf(form.combinePeriods),
-    preset: form.preset,
   }
 }
 
@@ -828,7 +780,6 @@ export function storedRequest(target: BenchmarkTarget): BenchmarkTargetRequest {
     schedule: target.schedule ?? '',
     schedule_at: target.schedule === '24h' ? (target.schedule_at ?? '') : '',
     combine_periods: combinePeriodsOf(target.combine_periods),
-    preset: target.preset ?? '',
   }
 }
 

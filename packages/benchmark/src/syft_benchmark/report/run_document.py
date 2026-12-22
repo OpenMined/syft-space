@@ -162,19 +162,6 @@ def filename(slug: str, created_at: datetime | None) -> str:
 # Figures ------------------------------------------------------------------
 
 
-def _range(row: dict[str, Any]) -> tuple[float, float] | None:
-    """The likely range of a lift, in points; None where not computed."""
-    low, high = row.get("lift_low"), row.get("lift_high")
-    if low is None or high is None:
-        return None
-    return float(low), float(high)
-
-
-def _likely(row: dict[str, Any]) -> str:
-    span = _range(row)
-    return f" (likely {_bare(span[0])} to {_bare(span[1])})" if span else ""
-
-
 def _graded(models: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Models with a rate in both conditions."""
     return [
@@ -221,8 +208,7 @@ def headline(report: dict[str, Any]) -> str | None:
         only = graded[0]
         return (
             f"With your data, {model_name(only['model'])} answered {with_}% of "
-            f"questions correctly, against {alone}% on its own: {tail}"
-            f"{_likely(only)}."
+            f"questions correctly, against {alone}% on its own: {tail}."
         )
     text = (
         f"With your data, the {len(graded)} models answered {with_}% of questions "
@@ -232,7 +218,7 @@ def headline(report: dict[str, Any]) -> str | None:
     if best is not None:
         text += (
             f" The biggest gain: {model_name(best['model'])}, "
-            f"{_points(best['lift'])}{_likely(best)}."
+            f"{_points(best['lift'])}."
         )
     return text
 
@@ -320,32 +306,11 @@ def _lift_text(models: Sequence[dict[str, Any]]) -> str:
         return "No lift could be measured."
     low = min(m["lift"] for m in lifted)
     high = max(m["lift"] for m in lifted)
-    first = (
-        f"Your data added {_bare(low)} points."
-        if low == high
-        else f"Your data added {_bare(low)} to {_bare(high)} points, depending on "
-        "the model."
-    )
-    spans = [s for s in (_range(m) for m in lifted) if s is not None]
-    if not spans:
-        return first
-    sure = sum(1 for s in spans if s[0] > 0)
-    if sure == len(spans):
-        second = (
-            "Every range lies above zero: the gain is not down to chance."
-            if len(spans) > 1
-            else "The range lies above zero: the gain is not down to chance."
-        )
-    elif sure:
-        second = (
-            f"For {sure} of {len(spans)} models the range lies above zero: their "
-            "gain is not down to chance."
-        )
-    else:
-        second = "The ranges reach zero: more questions are needed to be sure."
+    if low == high:
+        return f"Your data added {_bare(low)} points."
     return (
-        f"{first} The thin line on a bar is the likely range, given the number "
-        f"of questions. {second}"
+        f"Your data added {_bare(low)} to {_bare(high)} points, depending on "
+        "the model."
     )
 
 
@@ -475,7 +440,6 @@ def _lift_section(doc: Any, models: Sequence[dict[str, Any]]) -> None:
         charts.lifts(
             _names(models),
             [m["lift"] for m in models],
-            [_range(m) for m in models],
         ),
         width=_CHART_WIDTH,
     )

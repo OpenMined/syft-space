@@ -152,8 +152,6 @@ class Col:
     # The number format of the column's numbers; DATE and DATETIME also read
     # ISO texts as Excel dates (UTC).
     fmt: str | None = None
-    # Left out of the sheet when no row has a value.
-    optional: bool = False
 
 
 def _text(value: Any) -> str:
@@ -282,14 +280,6 @@ class _Table:
 
 def _table(cols: Sequence[Col], rows: Sequence[Sequence[Any]]) -> _Table:
     cols = list(cols)
-    keep = [
-        i
-        for i, col in enumerate(cols)
-        if not col.optional or any(row[i] not in (None, "") for row in rows)
-    ]
-    if len(keep) < len(cols):
-        cols = [cols[i] for i in keep]
-        rows = [[row[i] for i in keep] for row in rows]
     cells = [[_value(v) for v in row] for row in rows]
     for i, col in enumerate(cols):
         if col.fmt in _TIME_FORMATS:
@@ -1419,7 +1409,7 @@ def _timing_rows(timing: dict[str, Any]) -> list[list[Any]]:
 # run page shows: nothing is counted again here.
 
 # A breakdown row's figures (``run_view._arm_figures``). Rates are shares of
-# the graded answers; the lift and its likely range are in points.
+# the graded answers; the lift is in points.
 _FIGURE_KEYS = (
     "asked",
     "graded_alone",
@@ -1429,8 +1419,6 @@ _FIGURE_KEYS = (
     "rate_alone",
     "rate_with",
     "lift",
-    "lift_low",
-    "lift_high",
     "web_alone",
     "web_with",
 )
@@ -1443,8 +1431,6 @@ FIGURE_COLS = (
     Col("Rate alone", 9, fmt=PCT),
     Col("Rate with", 9, fmt=PCT),
     Col("Lift (pts)", 8, fmt=POINTS),
-    Col("Likely low (pts)", 9, fmt=POINTS, optional=True),
-    Col("Likely high (pts)", 9, fmt=POINTS, optional=True),
     Col("Web-sourced alone", 10),
     Col("Web-sourced with", 10),
 )

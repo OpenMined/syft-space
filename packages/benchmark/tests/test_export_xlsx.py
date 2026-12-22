@@ -531,12 +531,6 @@ def test_the_summary_reads_the_run_figures(client: TestClient, clean: Any) -> No
     assert m1["Rate with"] == expected[M1]["rate_with"] == 1
     assert m1["Lift (pts)"] == expected[M1]["lift"] == 100
     assert m1["Fixed by data"] == 1
-    # The likely range is the aggregate's; without one the columns go.
-    if expected[M1].get("lift_low") is None:
-        assert "Likely low (pts)" not in m1
-    else:
-        assert m1["Likely low (pts)"] == expected[M1]["lift_low"]
-        assert m1["Likely high (pts)"] == expected[M1]["lift_high"]
 
     ws = wb["Summary"]
     cols = list(table[0])
