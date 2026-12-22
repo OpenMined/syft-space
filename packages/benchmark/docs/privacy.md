@@ -27,9 +27,8 @@ Checked by the import graph: only an explicit list of modules may import
 (the `chunks` command) and `control/check.py` (which returns counts only, also
 tested). Any other importer fails the test.
 
-The report document builder (`report/document.py`, `narrative.py`,
-`charts.py`) may not import `sources`, the database or the audit module: its
-input is aggregated metrics only.
+The chart builder (`report/charts.py`) may not import `sources`, the database
+or the audit module: its input is figures only.
 
 ## 2. Questions and gold answers do not leave the perimeter
 

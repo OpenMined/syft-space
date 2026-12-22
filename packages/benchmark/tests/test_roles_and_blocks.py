@@ -137,12 +137,8 @@ def test_policy_off_asks_no_questions() -> None:
 # --- blocks -----------------------------------------------------------------
 
 
-def test_all_blocks_are_on_by_default() -> None:
-    assert set(Settings().blocks) == {
-        EvalBlock.DIRECT,
-        EvalBlock.DENIAL_LOOP,
-        EvalBlock.MONTE_CARLO,
-    }
+def test_only_the_direct_block_is_on_by_default() -> None:
+    assert Settings().blocks == [EvalBlock.DIRECT]
 
 
 def test_blocks_can_be_narrowed() -> None:

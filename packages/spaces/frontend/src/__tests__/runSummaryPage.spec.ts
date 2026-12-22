@@ -37,6 +37,20 @@ function mountPage(report: BenchmarkRunReport) {
 }
 
 describe('RunSummaryPage', () => {
+  it('shows each lift with its likely range', async () => {
+    const { wrapper } = mountPage(
+      runReport({
+        models: [modelReport(OPUS, { lift_low: -4, lift_high: 22, lift: 9 }), modelReport(QWEN)],
+      }),
+    )
+    const lifts = wrapper.findAll('[data-testid="model-lift"]')
+    expect(lifts[0]!.text()).toMatch(/^\+9\s*points\s*likely −4 to \+22$/)
+    expect(lifts[1]!.find('[data-testid="lift-range"]').exists()).toBe(false)
+    const range = lifts[0]!.get('[data-testid="lift-range"]')
+    expect(range.attributes('tabindex')).toBeUndefined()
+    expect(await hintText(range)).toMatch(/likely lies in this range \(95%\)/)
+  })
+
   it('shows the title, the article dates and the funnel', () => {
     const { wrapper } = mountPage(
       runReport({
@@ -110,7 +124,7 @@ describe('RunSummaryPage', () => {
       }),
     )
     expect(wrapper.get('[data-testid="models-lead"]').text()).toBe(
-      'Your data added 47 to 50 points. Select a model to see how it answered.',
+      'Your data added 47 to 50 points across the models. Select a model to see how it answered.',
     )
     const rows = wrapper.findAll('[data-testid="model-row"]')
     expect(rows).toHaveLength(2)

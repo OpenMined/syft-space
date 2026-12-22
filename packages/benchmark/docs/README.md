@@ -64,7 +64,7 @@ flowchart TB
 | 3 | `generate --mode`, `freeze`, `--limit`, `cohorts` | which set goes into the measurement | [03-dataset.md](03-dataset.md) |
 | 4 | `evaluate`, `status` | two arms × three blocks × the models under test | [04-evaluation.md](04-evaluation.md) |
 | 5 | inside `evaluate`; `judge`; `export-judging` / `import-judging` | reducing an answer to one of the three outcomes | [05-judging.md](05-judging.md) |
-| 6 | `report` | metrics, cuts, Markdown and docx | [06-report.md](06-report.md) |
+| 6 | `cohorts`; the results page | metrics, cuts, the run report, the summary docx and Excel | [06-report.md](06-report.md) |
 | 7 | `audit` | the raw records for inspection | [07-audit.md](07-audit.md) |
 
 ---
@@ -78,10 +78,8 @@ uv run syft-benchmark cycle --resume                    # finish an interrupted 
 ```
 
 Per Space: generate and filter (when `generate_in_cycle`, default `true`) →
-evaluate. Then one report over every Space goes to
-`reports/benchmark-<stamp>.md` and `.docx`, and `cycle` prints their paths; a
-failed docx does not fail the cycle. With `--every`, the first pass runs
-immediately.
+evaluate. `cycle` prints the nodes it went over and the failures. With
+`--every`, the first pass runs immediately.
 
 `--every` is the command line's schedule. The service fires its own schedule from
 each target's settings, in UTC ([control-api.md](control-api.md)); with the
@@ -100,7 +98,7 @@ service up, use `cycle` only for a single pass.
 | [03-dataset.md](03-dataset.md) | set mode and the freshness window, cohorts, the frozen slice, the limit |
 | [04-evaluation.md](04-evaluation.md) | two arms, three blocks, run cost and timing, resuming, `status`, the manual path |
 | [05-judging.md](05-judging.md) | three outcomes, judging rules, the panel, live judging and judging through a chat |
-| [06-report.md](06-report.md) | metrics and the denominator, cuts, the two forms of the report |
+| [06-report.md](06-report.md) | metrics and the denominator, cuts, the run report |
 | [07-audit.md](07-audit.md) | the audit log and the export of raw records |
 
 **Design and boundaries**

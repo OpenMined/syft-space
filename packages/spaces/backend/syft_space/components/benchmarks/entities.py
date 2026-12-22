@@ -2,8 +2,9 @@
 
 ``benchmark_connections``: where a benchmark is, its key, and how it reaches
 this Space. ``benchmark_targets``: one row per endpoint opted into measuring,
-with its settings; no row means not measured. Questions, answers and corpus
-text stay in the benchmark.
+with its settings; no row means not measured. ``benchmark_presets``: settings
+saved under a name, to start an endpoint's setup from. Questions, answers and
+corpus text stay in the benchmark.
 """
 
 from datetime import datetime, timezone
@@ -113,6 +114,13 @@ class BenchmarkTarget(SQLModel, table=True):
 
     schedule: str = Field(default="", description="Interval like 24h; empty — manual")
     schedule_at: str = Field(default="", description="Hour HH:MM, if fixed")
+    preset: str = Field(
+        default="",
+        description=(
+            "The preset the settings started from: a built-in key or a saved "
+            "preset's id; empty — none"
+        ),
+    )
     combine_periods: list | None = Field(
         default=None,
         sa_column=Column(JSON(none_as_null=True)),
@@ -122,6 +130,36 @@ class BenchmarkTarget(SQLModel, table=True):
     # Last job seen, shown while the benchmark is unreachable.
     last_job: dict | None = Field(
         default=None, sa_column=Column(JSON(none_as_null=True))
+    )
+
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class BenchmarkPreset(SQLModel, table=True):
+    """Setup values saved under a name, shared by the tenant's endpoints.
+
+    ``values`` holds the setup page's own fields, as the page names them; the
+    Space stores them without reading them.
+    """
+
+    __tablename__ = "benchmark_presets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_benchmark_preset_name"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True, index=True)
+    tenant_id: UUID = Field(
+        ...,
+        sa_column=Column(ForeignKey("tenants.id", ondelete="CASCADE")),
+        description="Tenant ID for multi-tenancy isolation",
+    )
+    name: str = Field(..., description="What the owner calls this preset")
+    description: str = Field(default="", description="One line on what it is for")
+    values: dict | None = Field(
+        default=None,
+        sa_column=Column(JSON(none_as_null=True)),
+        description="The setup page's fields and their values",
     )
 
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

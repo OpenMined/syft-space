@@ -22,7 +22,6 @@ from syft_benchmark.report.stability import (
     CohortRun,
     Comparison,
     compare,
-    lines,
 )
 
 _NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
@@ -95,9 +94,7 @@ def test_a_wide_spread_points_at_the_questions() -> None:
         CohortRun(_cohort("20260907-0300"), _metrics(45, 55)),
     )
     assert got.suspect
-    text = "\n".join(lines(got))
-    assert "questions and the gold answers" in text
-    assert "25%" in text
+    assert got.spread == pytest.approx(0.25)
 
 
 def test_hallucinations_alone_are_enough_to_look_suspect() -> None:
@@ -123,29 +120,12 @@ def test_one_generator_is_a_repeat_not_an_independent_check() -> None:
         CohortRun(_cohort("b", ("gemma3",)), _metrics(71, 29)),
     )
     assert not same.built_by_different_generators
-    assert "DIFFERENT" in "\n".join(lines(same))
 
     different = _comparison(
         CohortRun(_cohort("a", ("gemma3",)), _metrics(70, 30)),
         CohortRun(_cohort("b", ("qwen3",)), _metrics(71, 29)),
     )
     assert different.built_by_different_generators
-    assert "DIFFERENT" not in "\n".join(lines(different))
-
-
-def test_the_rejection_share_is_shown_next_to_the_numbers() -> None:
-    """The first thing to look at when cohorts diverge.
-
-    A generator that had a third of its gold answers rejected probably did not
-    build the other two thirds any better.
-    """
-    got = _comparison(
-        CohortRun(_cohort("a", rejected=40), _metrics(70, 30)),
-        CohortRun(_cohort("b", rejected=2), _metrics(45, 55)),
-    )
-    text = "\n".join(lines(got))
-    assert "40%" in text
-    assert "Screened out" in text
 
 
 def test_one_cohort_is_nothing_to_compare(monkeypatch: Any) -> None:
@@ -191,7 +171,3 @@ def test_two_measured_cohorts_are_compared(monkeypatch: Any) -> None:
     assert got is not None
     assert [run.cohort.label for run in got.runs] == ["new", "old"]
     assert got.spread == pytest.approx(0.2)
-
-
-def test_nothing_to_compare_renders_nothing() -> None:
-    assert lines(None) == []

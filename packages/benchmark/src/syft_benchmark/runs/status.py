@@ -1,7 +1,7 @@
 """What is collected, what is missing and what will finish it.
 
-Counted by the report's rule, the latest verdict per question, so "collected"
-and "in the report" agree. Five states, each with its own remedy printed beside
+Counted by the rule of ``report.metrics``, the latest verdict per question, so
+"collected" and "counted" agree. Five states, each with its own remedy printed beside
 the number:
 
   * **assessed** — there is a verdict;
@@ -172,13 +172,13 @@ class SpaceStatus:
                 f"--judge <name> --only-pending"
             )
         if not steps:
-            steps.append("everything is done — the report can be assembled:")
-            steps.append(f"      uv run syft-benchmark report {self.space}")
+            steps.append("everything is done — the records can be exported:")
+            steps.append(f"      uv run syft-benchmark audit {self.space}")
         if self.uneven:
             steps.insert(
                 0,
-                "coverage by item type is uneven — the report will compute "
-                "shares over a skewed sample:\n      "
+                "coverage by item type is uneven — the shares are computed "
+                "over a skewed sample:\n      "
                 + ", ".join(entry.generator for entry in self.uneven),
             )
         return steps
@@ -240,7 +240,7 @@ def collect(
         ).all()
 
     # There can be several runs per combination — resuming creates a new one —
-    # while a combination has one state. We fold by the report key.
+    # while a combination has one state. We fold by the metrics' cut.
     key_of = {
         run.id: (
             run.context_mode,
@@ -252,7 +252,7 @@ def collect(
         for run in runs
     }
 
-    # The latest record per question — by the same rule the report selects with.
+    # The latest record per question — by the same rule the metrics select with.
     # The walk goes in ascending time order, so the next one overrides the
     # previous. A stored arm that is not measured has no state to report.
     freshest: dict[tuple[object, ...], _RowState] = {}

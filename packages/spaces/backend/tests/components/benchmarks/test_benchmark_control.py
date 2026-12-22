@@ -1682,3 +1682,25 @@ async def test_a_job_carries_its_reask() -> None:
     assert reasked.kind == "reask"
     assert reasked.reask == REASK_VIEW["reask"]
     assert plain.reask is None
+
+
+# --- the preset a target started from ------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_preset_is_kept_when_a_save_does_not_name_one() -> None:
+    row = _connection()
+    target = BenchmarkTarget(
+        tenant_id=TENANT.id,
+        endpoint_id=ENDPOINT_ID,
+        connection_id=row.id,
+        preset="daily",
+    )
+    handler, client = _handler(connections=[row], target=target)
+    await handler.save_target(TENANT, "support-kb", TargetRequest(enabled=False))
+    assert target.preset == "daily"
+    await handler.save_target(TENANT, "support-kb", TargetRequest(preset="full"))
+    view = await handler.get_target(TENANT, "support-kb")
+    assert view.preset == "full"
+    # The Space's own field; the benchmark is not told.
+    assert "preset" not in client.targets["support-kb"]

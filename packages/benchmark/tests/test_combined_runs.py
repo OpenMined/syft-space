@@ -241,6 +241,8 @@ def test_combined_figures_are_recomputed_from_pooled_answers(
     assert (m1["right_with"], m1["graded_with"]) == (4, 5)
     assert m1["rate_alone"] == 0.5 and m1["rate_with"] == 0.8
     assert m1["lift"] == 30
+    # Over the 4 questions graded in both arms: 2 right in both, 2 fixed.
+    assert (m1["lift_low"], m1["lift_high"]) == (-10, 85)
     assert m1["made_up_alone"] == 0.25 and m1["made_up_with"] == 0.2
     assert m1["tally"]["alone"]["abstain"] == 1
     assert m1["groups"] == {"fixed": 2, "either": 2, "still": 0, "worse": 0}
@@ -641,9 +643,16 @@ def test_combined_downloads(client: TestClient, clean: Any) -> None:
     from openpyxl import load_workbook
 
     book = load_workbook(io.BytesIO(xlsx.content), read_only=True)
-    assert book.sheetnames[:2] == ["Run", "Members"]
+    from syft_benchmark.report import export_xlsx
+
+    assert book.sheetnames == list(export_xlsx.COMBINED_SHEETS)
     members = list(book["Members"].iter_rows(values_only=True))
     assert [row[0] for row in members[1:]] == [A, B]
+    questions = list(book["Questions"].iter_rows(values_only=True))
+    # Each row names the member job its answers were counted from.
+    assert questions[0][-1] == "Job"
+    assert {row[-1] for row in questions[1:]} <= {A, B}
+    assert questions[1:]
     answers = list(book["Answers"].iter_rows(values_only=True))
     assert answers[0][0] == "Job"
     judging = list(book["Judging"].iter_rows(values_only=True))

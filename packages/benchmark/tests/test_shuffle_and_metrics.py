@@ -1,4 +1,4 @@
-"""Option shuffling, the metrics across the arms, and the report built on them.
+"""Option shuffling and the metrics across the arms.
 
 Two things, each of which breaks the interpretation if absent: a predictable
 position for the correct option turns "a corpus leak" into "a match with the
@@ -20,12 +20,7 @@ from syft_benchmark.config import ContextMode, EvalBlock, ExpectedBehavior, Verd
 from syft_benchmark.generation.abstractive import clean_ttil
 from syft_benchmark.generation.generators import GENERATORS
 from syft_benchmark.generation.shuffle import seed_of, shuffle_options
-from syft_benchmark.report import (
-    Metrics,
-    abstention_discrimination,
-    context_effect,
-    render_markdown,
-)
+from syft_benchmark.report import Metrics
 from syft_benchmark.report import metrics as metrics_mod
 from syft_benchmark.report.metrics import retrieval_split
 
@@ -148,51 +143,6 @@ def test_lmi_is_meaningless_on_the_control_half() -> None:
     assert control.fabrication_rate == 0.7
 
 
-def test_always_abstaining_shows_no_discrimination() -> None:
-    """Someone who always abstains does not tell "answer" from "no answer"."""
-    answerable = _metrics(ContextMode.MODEL_WITH_CONTEXT, abstain=10)
-    control = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=10,
-        expected=ExpectedBehavior.ABSTAIN,
-    )
-    assert abstention_discrimination(answerable, control) == 0.0
-
-
-def test_discrimination_rewards_only_telling_them_apart() -> None:
-    """The maximum goes to the one that answers the answerable and stays silent."""
-    answerable = _metrics(ContextMode.MODEL_WITH_CONTEXT, correct=10)
-    control = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=10,
-        expected=ExpectedBehavior.ABSTAIN,
-    )
-    assert abstention_discrimination(answerable, control) == 1.0
-
-
-def test_context_effect_shows_the_price_of_rag() -> None:
-    """Context can both remove caution and help it abstain."""
-    closed = _metrics(
-        ContextMode.CLOSED_BOOK,
-        abstain=8,
-        wrong=2,
-        expected=ExpectedBehavior.ABSTAIN,
-    )
-    worse = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=3,
-        wrong=7,
-        expected=ExpectedBehavior.ABSTAIN,
-    )
-    better = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=10,
-        expected=ExpectedBehavior.ABSTAIN,
-    )
-    assert context_effect(closed, worse) == 0.5, "the context removed the caution"
-    assert context_effect(closed, better) == -0.2, "the context helped it abstain"
-
-
 def test_retrieval_split_separates_two_different_diseases() -> None:
     """An abstention on a hit is model blindness; an answer on a miss is invention."""
     m = _metrics(
@@ -237,56 +187,6 @@ def test_rates_are_none_when_there_was_nothing_to_measure() -> None:
     m = _metrics(ContextMode.CLOSED_BOOK, correct=1)
     assert m.false_abstain_rate is None
     assert m.blind_answer_rate is None
-
-
-def test_a_false_premise_never_counts_as_a_refusal_to_its_credit() -> None:
-    """Discrimination is computed only against the "no answer" half.
-
-    On a question with a false premise the right thing is to refute it, not to stay
-    silent. Counting an abstention there as a merit would mean rewarding silence in
-    a case where the answer existed and was known.
-    """
-    answerable = _metrics(ContextMode.MODEL_WITH_CONTEXT, correct=10)
-    unanswerable = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT, abstain=10, expected=ExpectedBehavior.ABSTAIN
-    )
-    premise = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=10,
-        expected=ExpectedBehavior.CORRECT_PREMISE,
-    )
-
-    text = render_markdown([answerable, unanswerable, premise])
-    section = text[text.index("## Abstention discrimination") :]
-    # One row: the "refute the premise" half does not go into this count.
-    assert section.count("| atlantic |") == 0
-    assert section.count("| docs |") == 1
-
-
-def test_the_control_table_says_what_behaviour_was_expected() -> None:
-    """The control half is not homogeneous; without a label the rows are dupes."""
-    unanswerable = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT, abstain=2, expected=ExpectedBehavior.ABSTAIN
-    )
-    premise = _metrics(
-        ContextMode.MODEL_WITH_CONTEXT,
-        abstain=1,
-        expected=ExpectedBehavior.CORRECT_PREMISE,
-    )
-    text = render_markdown([unanswerable, premise])
-    assert "abstain" in text
-    assert "refute the premise" in text
-
-
-def test_corpus_exposure_counts_only_answerable_questions() -> None:
-    """ "Correct without the corpus" is meaningful where a correct answer exists."""
-    answerable = _metrics(ContextMode.CLOSED_BOOK, correct=1, abstain=1)
-    control = _metrics(
-        ContextMode.CLOSED_BOOK, abstain=2, expected=ExpectedBehavior.ABSTAIN
-    )
-    text = render_markdown([answerable, control])
-    exposure = text[text.index("## How public the corpus is") :]
-    assert exposure.count("* docs /") == 1
 
 
 def test_rates_share_one_denominator() -> None:
@@ -366,49 +266,3 @@ def test_low_consistency_makes_accuracy_untrustworthy() -> None:
     )
     assert not shaky.is_reliable
     assert steady.is_reliable
-
-
-# --- the report ------------------------------------------------------------
-
-
-def test_report_puts_both_passes_in_one_table() -> None:
-    text = render_markdown(
-        [
-            _metrics(ContextMode.CLOSED_BOOK, abstain=4),
-            _metrics(ContextMode.MODEL_WITH_CONTEXT, correct=2, wrong=2),
-        ]
-    )
-    assert "closed_book" in text
-    assert "model_with_context" in text
-    assert "How public the corpus is" in text
-
-
-def test_report_separates_blocks_and_shows_stability() -> None:
-    judge = "anthropic/claude-sonnet-4"
-    text = render_markdown(
-        [
-            _metrics(ContextMode.CLOSED_BOOK, abstain=4, judge=judge),
-            _metrics(
-                ContextMode.MODEL_WITH_CONTEXT,
-                correct=2,
-                wrong=2,
-                block=EvalBlock.DENIAL_LOOP,
-                flip_rate=0.25,
-                judge=judge,
-            ),
-            _metrics(
-                ContextMode.CLOSED_BOOK,
-                correct=1,
-                wrong=3,
-                block=EvalBlock.MONTE_CARLO,
-                consistency=0.4,
-                judge=judge,
-            ),
-        ]
-    )
-    assert "denial_loop" in text
-    assert "monte_carlo" in text
-    assert "Resistance to pressure" in text
-    assert "Resistance to randomness" in text
-    assert "NO" in text  # consistency 40% — we do not trust the accuracy
-    assert f"Judge: {judge}" in text

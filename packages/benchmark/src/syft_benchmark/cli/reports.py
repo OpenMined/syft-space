@@ -1,4 +1,4 @@
-"""Reading the verdicts back: the report and the audit export."""
+"""Reading the verdicts back: the audit export."""
 
 from __future__ import annotations
 
@@ -7,80 +7,8 @@ from typing import Annotated
 
 import typer
 
-from syft_benchmark.cli.common import SpaceKeys, resolve_nodes
-from syft_benchmark.config import ContextMode, EvalBlock, ExpectedBehavior
-from syft_benchmark.report import (
-    Metrics,
-    build_docx,
-    export_audit,
-    judges_seen,
-    models_seen,
-    render_markdown,
-    summarize,
-)
-
-
-def report(
-    space: SpaceKeys = None,
-    out: Annotated[
-        Path | None, typer.Option(help="Where to put the Markdown report")
-    ] = None,
-    docx: Annotated[
-        Path | None,
-        typer.Option(
-            help="Where to put the document with charts and the conclusion (.docx)",
-        ),
-    ] = None,
-) -> None:
-    """Stage 6: fold the verdicts into metrics and a report.
-
-    Markdown reads in a console and compares line by line between runs; --docx
-    builds a document for a person out of the same metrics — with charts, an
-    explanation of the quantities and a conclusion.
-    """
-    collected: list[Metrics] = []
-    for _, target in resolve_nodes(space):
-        for mode in ContextMode:
-            for block in EvalBlock:
-                # The models come from the data, not from the settings: a
-                # manual run is recorded under its own name, and it has to make
-                # it into the report. Split by judge too: without it the
-                # panel's verdicts would merge, and the report would carry the
-                # opinion of whoever judged last.
-                for model in models_seen(target.key, mode, block):
-                    for judge in judges_seen(target.key, mode, block):
-                        # The halves of the set are counted apart: for a
-                        # control question no right answer exists, and accuracy
-                        # computed over both at once falls simply because there
-                        # are more control questions.
-                        for expected in ExpectedBehavior:
-                            metrics = summarize(
-                                target.key, mode, block, model, judge, expected
-                            )
-                            if metrics is not None:
-                                collected.append(metrics)
-
-    if not collected:
-        typer.secho("no verdicts — run evaluate first", fg=typer.colors.YELLOW)
-        raise typer.Exit(code=1)
-
-    text = render_markdown(collected)
-    typer.echo(text)
-
-    if out is not None:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        typer.echo(f"report written: {out}")
-
-    if docx is not None:
-        written = build_docx(collected, docx)
-        typer.echo(f"document written: {written}")
-        typer.secho(
-            "the document is built from aggregated numbers: it holds no "
-            "questions, no reference answers and no corpus text. The raw "
-            "records of the measurement are what the audit command hands out",
-            fg=typer.colors.BLUE,
-        )
+from syft_benchmark.cli.common import resolve_nodes
+from syft_benchmark.report import export_audit
 
 
 def audit(

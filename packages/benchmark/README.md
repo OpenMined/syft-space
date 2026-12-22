@@ -50,8 +50,6 @@ uv run syft-benchmark filter docs
 uv run syft-benchmark freeze docs --out config/slice-docs.json --limit 60
 uv run syft-benchmark evaluate docs            # the arms from the settings
 uv run syft-benchmark status docs
-uv run syft-benchmark report docs --out reports/latest.md
-uv run syft-benchmark report docs --docx reports/latest.docx   # with charts
 uv run syft-benchmark audit docs --out reports/audit.jsonl
 ```
 
@@ -78,7 +76,6 @@ uv run syft-benchmark audit docs --out reports/audit.jsonl
 | `export-questions` / `import-answers` | testing a model by hand through a chat | [04-evaluation](docs/04-evaluation.md) |
 | `judge` | grade the answers a deferred pass left `pending` | [05-judging](docs/05-judging.md) |
 | `export-judging` / `import-judging` | judging through a chat, without an API | [05-judging](docs/05-judging.md) |
-| `report` | metrics; `--docx` writes a document with charts | [06-report](docs/06-report.md) |
 | `audit <space>` | export the raw records; `--job`, `--judge`, `--no-context` | [07-audit](docs/07-audit.md) |
 | `cycle [--every 24h --at 03:00]` | the whole cycle from the command line | [docs/README](docs/README.md#4-the-command-line-cycle) |
 | `serve` | the control API, the queue and the schedule | [control-api](docs/control-api.md) |

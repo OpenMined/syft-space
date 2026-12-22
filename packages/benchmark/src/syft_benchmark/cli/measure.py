@@ -500,7 +500,7 @@ def cycle(
         ),
     ] = False,
 ) -> None:
-    """The full daily cycle: generation, both runs, the report.
+    """The full daily cycle: generation, then every pass.
 
     --resume makes sense for a one-off launch: the cycle runs for hours, and
     both a node reboot and a spent balance have time to cut it short. An endless
@@ -513,7 +513,11 @@ def cycle(
     nodes = resolve_nodes(space)
     if not every:
         report = run_cycle(nodes, resume=resume)
-        for path in report.written:
-            typer.echo(f"report: {path}")
+        typer.echo(
+            f"cycle finished: nodes {len(report.spaces)}, "
+            f"failures {len(report.failures)}"
+        )
+        for failure in report.failures:
+            typer.secho(f"  {failure}", fg=typer.colors.YELLOW)
         return
     run_forever([node.key for _, node in nodes], every=every, at=at)

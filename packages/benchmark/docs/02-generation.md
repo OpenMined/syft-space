@@ -633,7 +633,7 @@ tested model may not sit on the panel: it would drop exactly what it knows;
 saving or launching such settings is refused, and the check leaves it out.
 Each job keeps `web_check_panel` and `screening_version` (2: panel and
 "contradicts the web") in its params, and the `web_check` cost per model in
-`cost.web_check_by_model` (Run sheet: "Cost: web_check, <model>").
+`cost.web_check_by_model` (Settings sheet, Cost: "web_check, <model>").
 
 The default judge is Claude Sonnet 5, not the first judge: grading here is a
 few short calls per question (well under the web model's searches in cost),

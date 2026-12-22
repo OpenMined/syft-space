@@ -123,8 +123,8 @@ regenerated (the command warns). Cohorts are comparable only at the same span.
 `cohorts` shows accuracy, inventions and the rejection rate per cohort and
 the spread between them. Cohorts **diverge** when the larger of the accuracy
 spread and the invention-share spread exceeds **10 points**. Two cohorts from
-one generator model reproduce its mistakes too; `cohorts` and the report say
-so when only one generator model was used — build the second cohort with a
+one generator model reproduce its mistakes too; `cohorts` says so when only
+one generator model was used — build the second cohort with a
 different `generator_model`.
 
 ---

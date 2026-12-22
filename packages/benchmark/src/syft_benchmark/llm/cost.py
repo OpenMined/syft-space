@@ -18,7 +18,7 @@ Every call is tagged with the role it was made for (``ROLES``): the call site
 passes ``role=`` to chat(), and ``acting_as()`` overrides it for a block run in
 one thread (the web check grades with the run's judging functions). An
 explicit tag travels with the call, so it survives pools and async passes.
-Untagged calls (the access check, the narrative) count in ``total_usd`` only.
+Untagged calls (the access check) count in ``total_usd`` only.
 
 Searches the benchmark makes on the Exa API itself (engine "exa") are charged
 with ``charge_exa``: to the same total and role as the call they served, so

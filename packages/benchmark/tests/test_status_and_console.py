@@ -1,8 +1,7 @@
-"""The report cuts, the state of a measurement and console judging.
+"""The state of a measurement and console judging.
 
-What is tested is what tells a useful report from a summary: where exactly the
-model errs, whether the judges can be trusted, what is left to finish and how to
-judge answers without an API.
+What is tested is what is left to finish and how to judge answers without an
+API.
 """
 
 from __future__ import annotations
@@ -13,17 +12,6 @@ from typing import Any
 import pytest
 
 from syft_benchmark.config import ContextMode, EvalBlock, Verdict
-from syft_benchmark.report import slices as slices_mod
-from syft_benchmark.report.markdown import agreement_lines
-from syft_benchmark.report.slices import (
-    AGREEMENT_FLOOR,
-    GeneratorSlice,
-    JudgePair,
-    average_agreement,
-    by_generator,
-    corpus_exposure,
-    judge_agreement,
-)
 from syft_benchmark.runs.console import (
     _judging_header,
     _questions_header,
@@ -45,166 +33,7 @@ from syft_benchmark.runs.status import (
     collect,
 )
 
-from fakes import FakePair, StoreStub
-
-
-class _Row:
-    """A result row in the volume the cuts need."""
-
-    def __init__(
-        self,
-        qa_id: str,
-        verdict: str = Verdict.CORRECT.value,
-        answer: str = "Port 5442.",
-        extra: dict[str, Any] | None = None,
-    ) -> None:
-        self.qa_id = qa_id
-        self.verdict = verdict
-        self.answer = answer
-        self.extra = extra or {}
-
-
-# --- the cut by generator --------------------------------------------------
-
-
-def test_the_generator_slice_splits_one_share_into_the_real_ones(
-    monkeypatch: Any,
-) -> None:
-    """The main thing the cut exists for.
-
-    The model holds dates confidently and falls apart on connecting facts; in the
-    summary that will be one share, by which there is nothing to fix.
-    """
-    rows = [
-        _Row("a1"),
-        _Row("a2"),
-        _Row("b1", Verdict.HALLUCINATE.value),
-        _Row("b2", Verdict.HALLUCINATE.value),
-    ]
-    monkeypatch.setattr(slices_mod, "latest_results", lambda *a, **k: rows)
-    monkeypatch.setattr(
-        slices_mod,
-        "session_scope",
-        StoreStub(
-            [
-                FakePair("a1", generator="temporal_masking"),
-                FakePair("a2", generator="temporal_masking"),
-                FakePair("b1", generator="multihop_synthesis"),
-                FakePair("b2", generator="multihop_synthesis"),
-            ]
-        ),
-    )
-
-    got = by_generator("docs", ContextMode.CLOSED_BOOK)
-    by_key = {entry.generator: entry for entry in got}
-
-    assert by_key["temporal_masking"].accuracy == 1.0
-    assert by_key["multihop_synthesis"].accuracy == 0.0
-    # Worst first: a report is read for what is broken.
-    assert got[0].generator == "multihop_synthesis"
-
-
-def test_a_failed_call_never_lands_in_a_generator_share(monkeypatch: Any) -> None:
-    """A failed call speaks about the rig, not about the item type."""
-    rows = [_Row("a1"), _Row("a2", verdict=Verdict.TECHNICAL.value)]
-    monkeypatch.setattr(slices_mod, "latest_results", lambda *a, **k: rows)
-    monkeypatch.setattr(
-        slices_mod,
-        "session_scope",
-        StoreStub([FakePair("a1", generator="mcq"), FakePair("a2", generator="mcq")]),
-    )
-
-    entry = by_generator("docs", ContextMode.CLOSED_BOOK)[0]
-    assert entry.graded == 1
-    assert entry.failed == 1
-    assert entry.accuracy == 1.0
-
-
-# --- judge agreement -------------------------------------------------------
-
-
-def _judged(monkeypatch: Any, verdicts: dict[str, dict[str, str]]) -> None:
-    monkeypatch.setattr(slices_mod, "judges_seen", lambda *a, **k: sorted(verdicts))
-
-    def latest(
-        space: Any,
-        mode: Any,
-        block: Any,
-        model: Any,
-        judge: Any,
-        exp: Any,
-        **_: Any,
-    ):
-        return [_Row(qa, v) for qa, v in verdicts[judge].items()]
-
-    monkeypatch.setattr(slices_mod, "latest_results", latest)
-
-
-def test_judges_that_never_disagree_score_one(monkeypatch: Any) -> None:
-    _judged(
-        monkeypatch,
-        {
-            "judge/a": {"q1": "correct", "q2": "abstain"},
-            "judge/b": {"q1": "correct", "q2": "abstain"},
-        },
-    )
-    pair = judge_agreement("docs", ContextMode.CLOSED_BOOK)[0]
-    assert pair.shared == 2
-    assert pair.rate == 1.0
-
-
-def test_agreement_counts_only_what_both_judges_saw(monkeypatch: Any) -> None:
-    """A recusal and an interrupted run leave the judges with different sets.
-
-    Dividing agreement by the full set would mean recording someone else gap as a
-    disagreement — and the panel would look split where it was simply not asked.
-    """
-    _judged(
-        monkeypatch,
-        {
-            "judge/a": {"q1": "correct", "q2": "correct", "q3": "correct"},
-            "judge/b": {"q1": "correct"},
-        },
-    )
-    pair = judge_agreement("docs", ContextMode.CLOSED_BOOK)[0]
-    assert pair.shared == 1
-    assert pair.rate == 1.0
-
-
-def test_one_judge_is_no_collegium(monkeypatch: Any) -> None:
-    monkeypatch.setattr(slices_mod, "judges_seen", lambda *a, **k: ["judge/a"])
-    assert judge_agreement("docs", ContextMode.CLOSED_BOOK) == []
-
-
-def test_the_average_is_weighted_by_shared_questions() -> None:
-    """A pair that agreed on three questions is not a pair that agreed on a hundred."""
-    pairs = [
-        JudgePair("a", "b", shared=100, agreed=100),
-        JudgePair("a", "c", shared=2, agreed=0),
-    ]
-    average = average_agreement(pairs)
-    assert average is not None
-    assert average > 0.9
-
-
-def test_low_agreement_is_called_out_in_the_report(monkeypatch: Any) -> None:
-    """The reader must not be silently left with percentages that mean nothing."""
-    monkeypatch.setattr(
-        slices_mod,
-        "_combos",
-        lambda results: [("docs", ContextMode.CLOSED_BOOK, EvalBlock.DIRECT, "m")],
-    )
-    monkeypatch.setattr(
-        slices_mod,
-        "judge_agreement",
-        lambda *a, **k: [JudgePair("a", "b", shared=100, agreed=40)],
-    )
-
-    text = "\n".join(agreement_lines([]))
-    assert "40%" in text
-    assert "noise" in text
-    assert f"{AGREEMENT_FLOOR:.0%}" in text
-
+from fakes import StoreStub
 
 # --- the state of a measurement --------------------------------------------
 
@@ -248,7 +77,7 @@ def test_each_state_gets_its_own_cure() -> None:
     assert "--resume" not in advice
 
     done = SpaceStatus("docs", 50, "", [_pass()])
-    assert any("report" in step for step in done.advice())
+    assert any("audit" in step for step in done.advice())
 
 
 def test_nothing_collected_is_not_a_crash(monkeypatch: Any) -> None:
@@ -370,15 +199,6 @@ def test_an_item_without_a_verdict_is_skipped() -> None:
     assert parsed == {}
 
 
-def test_a_generator_slice_reports_its_own_shares() -> None:
-    entry = GeneratorSlice(
-        generator="mcq", graded=10, correct=6, abstain=1, hallucinate=3, failed=2
-    )
-    assert entry.accuracy == 0.6
-    assert entry.abstain_rate == 0.1
-    assert entry.hallucination_rate == 0.3
-
-
 def test_paths_in_advice_name_the_space() -> None:
     """The advice has to be executable as it stands, not "a command like this"."""
     state = SpaceStatus("docs", 10, "", [_pass(graded=5, failed=5)])
@@ -395,7 +215,7 @@ def test_an_empty_status_does_not_claim_everything_is_done() -> None:
     kind the command exists to prevent."""
     advice = " ".join(SpaceStatus("docs", 50, "", []).advice())
     assert "nothing has been collected" in advice
-    assert "report" not in advice
+    assert "audit" not in advice
 
 
 # --- what goes to a console judge ------------------------------------------
@@ -523,118 +343,3 @@ def test_a_single_generator_is_never_uneven() -> None:
         "docs", 10, "", [_pass()], coverage=[_coverage(graded=1, expected=10)]
     )
     assert state.uneven == []
-
-
-# --- how public the corpus is ----------------------------------------------
-
-
-def _exposure_rows(monkeypatch: Any, slices: list[GeneratorSlice]) -> None:
-    monkeypatch.setattr(slices_mod, "by_generator", lambda *a, **k: slices)
-
-
-def test_guessing_never_counts_as_a_public_corpus(monkeypatch: Any) -> None:
-    """The main thing the cut exists for.
-
-    A correct answer in arm A is read as the model being acquainted with the
-    corpus. On a four-option item a quarter of such answers comes from blind
-    guessing — and counting that as publicity means recording the arithmetic of
-    the number of options there rather than knowledge.
-    """
-    _exposure_rows(
-        monkeypatch,
-        [
-            GeneratorSlice(
-                generator="mcq",
-                graded=40,
-                correct=10,
-                abstain=0,
-                hallucinate=30,
-                failed=0,
-            ),
-            GeneratorSlice(
-                generator="qa",
-                graded=40,
-                correct=0,
-                abstain=40,
-                hallucinate=0,
-                failed=0,
-            ),
-        ],
-    )
-
-    got = corpus_exposure("docs")
-
-    # With a free answer the model guessed nothing — the corpus is unfamiliar to it.
-    assert got.free_form == 0.0
-    # The choice gave exactly the guessing floor, that is, zero knowledge.
-    assert got.choice == pytest.approx(0.25)
-    assert got.above_guessing == pytest.approx(0.0)
-
-
-def test_a_free_form_hit_is_real_exposure(monkeypatch: Any) -> None:
-    """A free answer has no floor: the span either matched or it did not."""
-    _exposure_rows(
-        monkeypatch,
-        [
-            GeneratorSlice(
-                generator="numeric_masking",
-                graded=10,
-                correct=7,
-                abstain=1,
-                hallucinate=2,
-                failed=0,
-            )
-        ],
-    )
-
-    got = corpus_exposure("docs")
-
-    assert got.free_form == pytest.approx(0.7)
-    assert got.free_form_graded == 10
-    assert got.choice is None
-
-
-def test_choice_above_the_floor_is_reported_as_such(monkeypatch: Any) -> None:
-    """Beating the guessing floor is already a signal, but of a different size."""
-    _exposure_rows(
-        monkeypatch,
-        [
-            GeneratorSlice(
-                generator="two_truths_one_lie",
-                graded=30,
-                correct=24,
-                abstain=0,
-                hallucinate=6,
-                failed=0,
-            )
-        ],
-    )
-
-    got = corpus_exposure("docs")
-
-    assert got.choice == pytest.approx(0.8)
-    assert got.choice_floor == pytest.approx(1 / 3)
-    assert got.above_guessing == pytest.approx(0.8 - 1 / 3)
-
-
-def test_a_set_of_only_choice_tasks_cannot_measure_exposure(monkeypatch: Any) -> None:
-    """There is nothing to measure with — and that is more honest than a number
-    with a floor inside it."""
-    _exposure_rows(
-        monkeypatch,
-        [
-            GeneratorSlice(
-                generator="mcq",
-                graded=20,
-                correct=20,
-                abstain=0,
-                hallucinate=0,
-                failed=0,
-            )
-        ],
-    )
-
-    got = corpus_exposure("docs")
-
-    assert got.free_form is None
-    assert got.choice == 1.0

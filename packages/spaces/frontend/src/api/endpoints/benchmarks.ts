@@ -12,6 +12,8 @@ import type {
   BenchmarkJob,
   BenchmarkModelCatalog,
   BenchmarkPair,
+  BenchmarkPreset,
+  BenchmarkPresetRequest,
   BenchmarkRunPair,
   BenchmarkRunPairs,
   BenchmarkPairStatus,
@@ -131,6 +133,27 @@ export const benchmarksApi = {
   refreshModels: async (connectionId: string): Promise<BenchmarkModelCatalog> => {
     const response = await apiClient.post(`/benchmarks/connections/${connectionId}/models/refresh`)
     return response.data
+  },
+
+  // --- presets, shared by the Space's endpoints ----------------------------
+
+  listPresets: async (): Promise<BenchmarkPreset[]> => {
+    const response = await apiClient.get('/benchmarks/presets')
+    return response.data
+  },
+
+  createPreset: async (data: BenchmarkPresetRequest): Promise<BenchmarkPreset> => {
+    const response = await apiClient.post('/benchmarks/presets', data)
+    return response.data
+  },
+
+  updatePreset: async (id: string, data: BenchmarkPresetRequest): Promise<BenchmarkPreset> => {
+    const response = await apiClient.put(`/benchmarks/presets/${id}`, data)
+    return response.data
+  },
+
+  deletePreset: async (id: string): Promise<void> => {
+    await apiClient.delete(`/benchmarks/presets/${id}`)
   },
 
   // --- per endpoint --------------------------------------------------------

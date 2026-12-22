@@ -832,13 +832,10 @@ class Settings(BaseSettings):
         description="The endpoint's temperature when it answers",
     )
 
-    # --- The test blocks. All are on by default.
+    # --- The test blocks. Only the direct answer by default: the pressure and
+    # repeat checks are extra calls a run asks for.
     blocks: list[EvalBlock] = Field(
-        default_factory=lambda: [
-            EvalBlock.DIRECT,
-            EvalBlock.DENIAL_LOOP,
-            EvalBlock.MONTE_CARLO,
-        ],
+        default_factory=lambda: [EvalBlock.DIRECT],
         description="Which test blocks to apply",
     )
     denial_rounds: int = Field(

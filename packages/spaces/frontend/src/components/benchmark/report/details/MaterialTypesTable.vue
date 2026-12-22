@@ -78,6 +78,7 @@
             data-testid="material-lift"
           >
             {{ points(r.lift) }}
+            <span class="ml-1.5"><LiftRange :low="r.lift_low" :high="r.lift_high" /></span>
           </td>
         </tr>
       </tbody>
@@ -88,6 +89,7 @@
 <script setup lang="ts">
 import type { BenchmarkMaterialFigures, BenchmarkMaterialRow } from '@/api/types'
 import Hint from '../../Hint.vue'
+import LiftRange from '../LiftRange.vue'
 import { count, DASH, pct, points } from '../figures'
 import { materialLabel } from '../materialTypes'
 

@@ -17,18 +17,25 @@
       data-testid="model-stats"
     >
       <div class="flex flex-col gap-0.5 px-5 py-4">
-        <b class="text-2xl font-semibold text-primary tabular-nums">{{
-          outOf(report.right_with)
-        }}</b>
+        <Hint :text="notCountedTip(report.graded_with)">
+          <b class="w-fit text-2xl font-semibold text-primary tabular-nums">{{
+            outOf(report.right_with, report.graded_with)
+          }}</b>
+        </Hint>
         <span class="text-sm text-muted-foreground">right with your data</span>
       </div>
       <div class="flex flex-col gap-0.5 px-5 py-4">
-        <b class="text-2xl font-semibold tabular-nums">{{ outOf(report.right_alone) }}</b>
+        <Hint :text="notCountedTip(report.graded_alone)">
+          <b class="w-fit text-2xl font-semibold tabular-nums">{{
+            outOf(report.right_alone, report.graded_alone)
+          }}</b>
+        </Hint>
         <span class="text-sm text-muted-foreground">right on its own</span>
       </div>
-      <div class="flex flex-col gap-0.5 px-5 py-4">
+      <div class="flex flex-col items-start gap-0.5 px-5 py-4">
         <b class="text-2xl font-semibold text-primary tabular-nums">{{ liftText }}</b>
         <span class="text-sm text-muted-foreground">added by your data</span>
+        <LiftRange :low="report.lift_low" :high="report.lift_high" />
       </div>
     </div>
 
@@ -46,18 +53,22 @@
         >
           <b class="w-[200px] shrink-0 text-sm font-medium">{{ arm.label }}</b>
           <div class="flex min-w-0 flex-[1_1_20rem] flex-col gap-1.5">
-            <div
-              class="flex h-[18px] gap-0.5 overflow-hidden rounded"
-              role="img"
-              :aria-label="arm.aria"
-            >
+            <div class="flex h-[18px] gap-1.5" role="img" :aria-label="arm.aria">
+              <div class="flex min-w-0 flex-1 gap-0.5 overflow-hidden rounded">
+                <span
+                  v-for="part in arm.parts"
+                  v-show="part.n"
+                  :key="part.key"
+                  class="block"
+                  :class="part.bar"
+                  :style="{ width: share(part.n, arm.graded) }"
+                />
+              </div>
               <span
-                v-for="part in arm.parts"
-                v-show="part.n"
-                :key="part.key"
-                class="block"
-                :class="part.bar"
-                :style="{ width: share(part.n) }"
+                v-if="arm.ungraded"
+                class="block shrink-0 rounded bg-muted"
+                data-testid="answered-ungraded-bar"
+                :style="{ width: share(arm.ungraded, asked) }"
               />
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -65,6 +76,13 @@
                 <span>
                   <b class="font-semibold tabular-nums" :class="part.text">{{ part.n }}</b>
                   {{ part.label }}
+                  <span class="tabular-nums">({{ pct(rate(part.n, arm.graded)) }})</span>
+                </span>
+              </Hint>
+              <Hint v-if="arm.ungraded" :text="NOT_COUNTED_TIP">
+                <span data-testid="answered-ungraded">
+                  <b class="font-semibold tabular-nums">{{ arm.ungraded }}</b>
+                  not counted
                 </span>
               </Hint>
             </div>
@@ -161,6 +179,9 @@
                   >
                     {{ points(k.lift) }}
                   </b>
+                  <span v-if="kindRanges" class="w-28 shrink-0">
+                    <LiftRange :low="k.lift_low" :high="k.lift_high" />
+                  </span>
                 </div>
               </td>
             </tr>
@@ -208,10 +229,11 @@ import type { BenchmarkTally } from '@/api/types'
 import Hint from '../Hint.vue'
 import { kindLabel } from '../kinds'
 import AlertBadge from './AlertBadge.vue'
+import LiftRange from './LiftRange.vue'
 import MaterialTypesTable from './details/MaterialTypesTable.vue'
 import { useDetails } from './details/useDetails'
 import { useRun } from './context'
-import { count, DASH, pct, points } from './figures'
+import { count, DASH, pct, points, rate } from './figures'
 import { modelName, vendorName, verdictTip } from './labels'
 import { checksLocation, questionsLocation } from './routing'
 import { isTrick } from './selectors'
@@ -232,12 +254,22 @@ const subtitle = computed(() => {
   return vendor ? `${vendor} · ${text}` : text.charAt(0).toUpperCase() + text.slice(1)
 })
 
-function outOf(n: number): string {
-  return `${n} of ${asked.value}`
+/** Right of the graded answers: the base every rate on the page uses. */
+function outOf(n: number, graded: number): string {
+  return `${n} of ${graded}`
 }
 
-function share(n: number): string {
-  return asked.value ? `${(n / asked.value) * 100}%` : '0%'
+function share(n: number, whole: number): string {
+  return whole ? `${(n / whole) * 100}%` : '0%'
+}
+
+const NOT_COUNTED_TIP =
+  'Left out of the rates: failed calls, answers still waiting for a judge, and trick questions answered from the web.'
+
+/** Where some of the asked questions are not counted in an arm. */
+function notCountedTip(graded: number): string | null {
+  const left = asked.value - graded
+  return left > 0 ? `${left} of ${asked.value} not counted. ${NOT_COUNTED_TIP}` : null
 }
 
 const liftText = computed(() => {
@@ -271,8 +303,14 @@ const PARTS = [
 /** Shown only where they happened: each comes from one kind of question. */
 const OCCASIONAL = new Set<string>(['web_sourced', 'incomplete'])
 
+/**
+ * The graded answers by verdict; they add up to `graded`. A trick question answered from the web
+ * is in the tally's `web_sourced` but not graded: it is left to the ungraded part.
+ */
 function parts(t: BenchmarkTally) {
-  return PARTS.map((p) => ({ ...p, n: t[p.key] ?? 0 })).filter(
+  const others = t.correct + t.abstain + t.hallucinate + (t.incomplete ?? 0)
+  const web = Math.min(t.web_sourced ?? 0, Math.max(t.graded - others, 0))
+  return PARTS.map((p) => ({ ...p, n: p.key === 'web_sourced' ? web : (t[p.key] ?? 0) })).filter(
     (p) => !OCCASIONAL.has(p.key) || p.n > 0,
   )
 }
@@ -285,11 +323,17 @@ const arms = computed(() => {
     { key: 'alone', label: 'On its own', tally: r.tally.alone },
   ].map((a) => {
     const ps = parts(a.tally)
+    const graded = a.tally.graded
+    const ungraded = Math.max(asked.value - graded, 0)
+    const named = ps.map((p) => `${p.n} ${p.label}`)
+    if (ungraded) named.push(`${ungraded} not counted`)
     return {
       key: a.key,
       label: a.label,
       parts: ps,
-      aria: `${a.label}: ${ps.map((p) => `${p.n} ${p.label}`).join(', ')}`,
+      graded,
+      ungraded,
+      aria: `${a.label}: ${named.join(', ')}`,
     }
   })
 })
@@ -316,6 +360,9 @@ const kinds = computed(() =>
 )
 
 const materials = computed(() => materialRows(report.value?.materials))
+
+/** The range column only when some kind has one. */
+const kindRanges = computed(() => kinds.value.some((k) => typeof k.lift_low === 'number'))
 
 const links = computed(() => {
   const model = run.model.value ?? ''

@@ -62,8 +62,5 @@ What this measurement cannot do, or does only conditionally.
 
 ## The report
 
-* **The analyst's paragraph in the docx is written by a model** from the
-  aggregated numbers only, and marked as such. The computed observations beside
-  it are the measurement.
 * **Different Spaces are not compared on accuracy**: each has its own corpus
   and questions.

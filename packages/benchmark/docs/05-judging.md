@@ -227,8 +227,9 @@ uv run syft-benchmark settings set judge_models '["anthropic/claude-sonnet-4","o
   column count it; the export's *Answers* sheet shows the counted row's
   answer (after a re-ask, the fresh reply, not the failed one). An answer is
   one model's reply to one question in one arm and block.
-* The other judges' verdicts feed judge agreement and the per-judge report
-  ([06-report.md](06-report.md)); an owner override is not a judge there.
+* The other judges' verdicts feed judge agreement
+  ([06-report.md](06-report.md#judge-agreement)); an owner override is not a
+  judge there.
 
 ---
 

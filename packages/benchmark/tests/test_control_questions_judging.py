@@ -26,10 +26,9 @@ from syft_benchmark.config import (
 )
 from syft_benchmark.db import Job, QaPair, Result, Run, session_scope
 from syft_benchmark.llm import LLMError, Provider
-from syft_benchmark.report import render_markdown, run_view
+from syft_benchmark.report import run_view
 from syft_benchmark.report.metrics import Metrics, summarize
 from syft_benchmark.report.run_questions import question_detail
-from syft_benchmark.report.slices import by_generator
 from syft_benchmark.runs.judge import (
     FALSE_PREMISE,
     UNANSWERABLE,
@@ -283,10 +282,6 @@ def test_fabrication_leaves_out_the_web_and_corrections() -> None:
         ExpectedBehavior.CORRECT_PREMISE, correct=2, abstain=1, hallucinate=1
     )
     assert premise.fabrication_rate == pytest.approx(0.25)
-
-    text = render_markdown([new])
-    assert "| From the web |" in text
-    assert "| 25% | 1 |" in text
 
 
 # --- a stubbed run over both kinds in both conditions -------------------------
@@ -575,17 +570,6 @@ def test_a_run_grades_both_kinds_in_both_conditions(
     assert control is not None
     assert (control.graded, control.web_sourced, control.hallucinate) == (2, 1, 0)
     assert control.fabrication_rate == 0.0
-    slices = by_generator(
-        KEY,
-        ContextMode.CLOSED_BOOK,
-        model=SUBJECT,
-        judge=J1,
-        expected=ExpectedBehavior.CORRECT_PREMISE,
-        job=JOB,
-    )
-    assert [(s.generator, s.graded, s.web_sourced) for s in slices] == [
-        (FALSE_PREMISE, 2, 1)
-    ]
 
 
 @pytest.mark.needs_db

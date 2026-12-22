@@ -31,8 +31,7 @@ answer `I don't know` when unsure (A) or when the material does not contain
 the answer (C), never guess. C's prompt puts the question before the material.
 
 **A correct answer in arm A is not quality** — the corpus is public or was in
-training. It is reported as `corpus_exposure_rate`, not accuracy
-([06-report.md](06-report.md)).
+training.
 
 Each model in `subject_models` (empty — the generator model) runs every arm and
 block.
@@ -119,8 +118,8 @@ The question is asked `monte_carlo_temperatures` (0.1, 0.3, 0.6, 0.9) ×
 `monte_carlo_trials` (3) = 12 times, in arm C with the same context (no
 re-retrieval). Each trial is graded; accuracy is the share of trials that
 hold (correct; on a control item, anything but made up). Consistency is the share of the most frequent answer,
-compared on the lower-cased first 100 characters. Below
-`consistency_floor` (0.5) the report marks the accuracy as not trustworthy.
+compared on the lower-cased first 100 characters. `consistency_floor` (0.5)
+is kept with the settings; no figure of the run report applies it yet.
 A model the catalogue says takes no temperature skips the block.
 
 Each round and trial is graded like a `direct` answer

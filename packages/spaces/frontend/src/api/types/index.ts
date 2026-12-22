@@ -893,6 +893,8 @@ export interface BenchmarkTarget {
   schedule_at: string
   /** Periods whose finished runs the benchmark combines; empty — none. */
   combine_periods?: BenchmarkCombinePeriod[]
+  /** The preset the settings started from: a built-in key or a saved preset's id; empty — none. */
+  preset?: string
   /** When the benchmark next runs the schedule, UTC. */
   next_run_at: string | null
   /** The benchmark's own values, under the endpoint's layers. */
@@ -909,6 +911,25 @@ export interface BenchmarkTargetRequest {
   schedule?: string
   schedule_at?: string
   combine_periods?: BenchmarkCombinePeriod[]
+  /** Omitted: the stored one is kept. */
+  preset?: string
+}
+
+/** Setup values saved under a name, shared by the Space's endpoints. */
+export interface BenchmarkPreset {
+  id: string
+  name: string
+  description: string
+  /** The setup page's fields and their values. */
+  values: Record<string, unknown>
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface BenchmarkPresetRequest {
+  name: string
+  description?: string
+  values: Record<string, unknown>
 }
 
 export interface ProviderRole {
@@ -1181,8 +1202,17 @@ export interface BenchmarkReaskInfo {
   judges?: 'primary' | 'all'
 }
 
+/**
+ * The lift's likely range (95%), in points like `lift`, over the questions graded in both arms;
+ * null — nothing paired.
+ */
+export interface BenchmarkLiftRange {
+  lift_low?: number | null
+  lift_high?: number | null
+}
+
 /** One model's figures in a run. Rates are 0..1; lift is in points, −100..100. */
-export interface BenchmarkModelFigures {
+export interface BenchmarkModelFigures extends BenchmarkLiftRange {
   model: string
   asked: number
   graded_alone: number
@@ -1283,7 +1313,7 @@ export interface BenchmarkTally {
 
 export type BenchmarkQuestionGroup = 'fixed' | 'either' | 'still' | 'worse'
 
-export interface BenchmarkKindFigures {
+export interface BenchmarkKindFigures extends BenchmarkLiftRange {
   generator: string
   asked: number
   graded_alone: number
@@ -1296,7 +1326,7 @@ export interface BenchmarkKindFigures {
 }
 
 /** One model's figures on the questions of one article material type. */
-export interface BenchmarkMaterialFigures {
+export interface BenchmarkMaterialFigures extends BenchmarkLiftRange {
   /** A material type code (`news`, `column`, ...); `unknown` — no type was named. */
   material_type: string
   asked: number

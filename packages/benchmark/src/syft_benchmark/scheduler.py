@@ -13,7 +13,6 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, Protocol
 
 from loguru import logger
@@ -24,7 +23,6 @@ from syft_benchmark.config import (
     JobPhase,
     Settings,
     SpaceConfig,
-    get_settings,
 )
 from syft_benchmark.generation import (
     FilterSummary,
@@ -39,7 +37,6 @@ from syft_benchmark.llm import (
     judge_providers,
     subject_providers,
 )
-from syft_benchmark.report import Metrics, build_docx, render_markdown, summarize
 from syft_benchmark.report.job_params import record_articles, record_generation
 from syft_benchmark.runs import (
     Progress,
@@ -54,8 +51,6 @@ from syft_benchmark.runs.judge import ERROR_PREFIX
 from syft_benchmark.runs.parallel import OWNER_STOP, Launch, Pool
 from syft_benchmark.runs.timing import CallClock, PassTime
 
-REPORTS_DIR = Path("reports")
-
 
 @dataclass(slots=True)
 class CycleReport:
@@ -65,20 +60,12 @@ class CycleReport:
     spaces: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
     generated: int = 0
-    report_path: Path | None = None
-    document_path: Path | None = None
-
-    @property
-    def written(self) -> list[Path]:
-        """The report files this cycle wrote."""
-        return [p for p in (self.report_path, self.document_path) if p is not None]
 
 
 @dataclass(slots=True)
 class Measured:
     """What came out of measuring one node."""
 
-    metrics: list[Metrics] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
     # What the measurement chose not to do, by design rather than by failure,
     # and the stage summaries; the job's final message.
@@ -727,9 +714,6 @@ async def _one_pass(
                 else ""
             )
         )
-        metrics = summarize(space.key, mode, block, subject.model, outcome.judge)
-        if metrics is not None:
-            out.metrics.append(metrics)
     # Stopped by the owner or the cap is the job's cancellation, not a
     # failure of this pass.
     if timed.stopped and timed.stopped != OWNER_STOP:
@@ -775,7 +759,6 @@ def next_fire(interval_s: float, at: str, *, now: datetime | None = None) -> dat
 
 def run_cycle(
     nodes: list[tuple[Settings, SpaceConfig]],
-    settings: Settings | None = None,
     *,
     resume: bool = False,
 ) -> CycleReport:
@@ -790,15 +773,11 @@ def run_cycle(
             measured by — the pairs ``control.targets.resolve`` hands out, so
             that a node's instrument and probe reach a cycle exactly as they
             reach a run launched from the UI
-        settings: The installation's settings, for what is not any one node's
-            business — the document built over all of them
         resume: Finish an interrupted cycle without re-asking what is done. Not fit
             for a step of an endless schedule: there every step measures afresh,
             that is what a step is
     """
-    conf = settings or get_settings()
     report = CycleReport(started_at=datetime.now())
-    collected: list[Metrics] = []
 
     for node_conf, space in nodes:
         report.spaces.append(space.key)
@@ -812,28 +791,8 @@ def run_cycle(
         done = measure(space, node_conf, cache=cache, resume=resume)
         report.failures.extend(done.failures)
         report.generated += done.generated
-        collected.extend(done.metrics)
         if cache.enabled:
             logger.info(f"{space.key}: repeats avoided — {cache.savings.line()}")
-
-    if collected:
-        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        stamp = report.started_at.strftime("%Y%m%d-%H%M")
-        path = REPORTS_DIR / f"benchmark-{stamp}.md"
-        path.write_text(render_markdown(collected), encoding="utf-8")
-        report.report_path = path
-
-        # The document is assembled by the same cycle, but its failure does not
-        # bring the cycle down: the Markdown is already written, and drawing the
-        # charts and the analyst paragraph is a layer on top of it — losing
-        # the Markdown over that would be a trade in the wrong direction.
-        try:
-            report.document_path = build_docx(
-                collected, REPORTS_DIR / f"benchmark-{stamp}.docx", settings=conf
-            )
-        except Exception as exc:  # noqa: BLE001 - the Markdown report is already there
-            report.failures.append(f"document: {exc}")
-            logger.warning(f"the document was not assembled: {exc}")
 
     return report
 
@@ -866,13 +825,11 @@ def run_forever(
 
     interval = parse_interval(every)
     while True:
-        report = run_cycle(resolve(keys, settings), settings)
+        report = run_cycle(resolve(keys, settings))
         logger.info(
             f"cycle finished: nodes {len(report.spaces)}, "
             f"failures {len(report.failures)}"
         )
-        for path in report.written:
-            logger.info(f"report written: {path}")
         moment = next_fire(interval, at)
         logger.info(f"next cycle: {moment:%Y-%m-%d %H:%M}")
         time.sleep(max(0.0, (moment - datetime.now()).total_seconds()))

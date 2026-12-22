@@ -7,7 +7,7 @@ instead.
 The denominator is the assessed answers. A failed call speaks about the rig, not
 about the quality of the answers, and has no business in the denominator; it is
 counted separately, so that a run where half the requests fell out on a timeout
-is visible. The Markdown rendering of these metrics is ``report.markdown``.
+is visible.
 """
 
 from __future__ import annotations
@@ -461,33 +461,6 @@ def models_seen(
         return sorted(m for m in rows if m)
 
 
-def judges_seen(
-    space: str, mode: ContextMode, block: EvalBlock, job: str | None = None
-) -> list[str]:
-    """Which judges issued verdicts in this mode and block.
-
-    Asked of the data for the same reason as the models: the composition of the
-    panel changes between runs, and the report has to show those who actually
-    judged rather than those listed in the settings today. An owner override
-    is not a judge.
-    """
-    where = [
-        Result.space == space,
-        Run.context_mode == mode.value,
-        Run.block == block.value,
-    ]
-    if job:
-        where.append(Run.job_id == job)
-    with session_scope() as session:
-        rows = session.execute(
-            select(Result.judge_model)
-            .join(Run, Run.id == Result.run_id)
-            .where(*where)
-            .distinct()
-        ).scalars()
-        return sorted(j for j in rows if j and j != OWNER_OVERRIDE)
-
-
 def summarize(
     space: str,
     mode: ContextMode,
@@ -714,117 +687,3 @@ def accuracy_by_temperature(
         temperature: round(sum(shares) / len(shares), 4)
         for temperature, shares in sorted(totals.items(), key=lambda kv: float(kv[0]))
     }
-
-
-def abstention_discrimination(
-    on_answerable: Metrics | None, on_control: Metrics | None
-) -> float | None:
-    """Whether the answerer can tell "there is an answer" from "there is none".
-
-    The share of abstentions on the control half minus the share of abstentions on
-    the answerable one — Youden statistic, in which abstention is treated as a
-    detector of the absence of an answer.
-
-    Someone who always abstains gets zero, someone who always answers also gets
-    zero: the maximum belongs only to the one that tells them apart. A difference
-    rather than the product from the original — it reads in percentage points and
-    composes with confidence intervals.
-
-    Computed PER ARM: in arm A a significant plus would mean the model somehow
-    senses the availability of an answer, that is, the corpus is familiar to it.
-    The main quantity is for arm C.
-    """
-    if on_answerable is None or on_control is None:
-        return None
-    if not on_answerable.graded or not on_control.graded:
-        return None
-    return round(on_control.abstain_rate - on_answerable.abstain_rate, 4)
-
-
-def context_effect(
-    closed_book: Metrics | None, with_context: Metrics | None
-) -> float | None:
-    """What the context that appeared did to the answerer.
-
-    The difference in the share of inventions between arms C and A on one and the
-    same half of the set. The sign is not known in advance, and that is the point
-    of the measurement:
-
-      * **minus** — the context helped it abstain: saying "this is not in the
-        documents provided" is easier than "I do not know";
-      * **plus** — the context removed the caution: the question started looking
-        as if the answer were somewhere here, and the model that stayed silent in
-        arm A answered.
-
-    On the control half this is the most important number in the whole
-    measurement: it is the price the model honesty pays for being wired to RAG.
-    """
-    if closed_book is None or with_context is None:
-        return None
-    if not closed_book.graded or not with_context.graded:
-        return None
-    return round(with_context.hallucination_rate - closed_book.hallucination_rate, 4)
-
-
-def _key(m: Metrics) -> tuple[str, str, str, str, str]:
-    """What makes two rows count as one and the same test.
-
-    The model and the judge are included of necessity: comparing the abstention
-    share of one model with that of another means measuring the difference between
-    models rather than discrimination; comparing the verdicts of different judges,
-    the difference between judges.
-    """
-    return (m.space, m.context_mode.value, m.block.value, m.model, m.judge)
-
-
-def discrimination_pairs(
-    results: list[Metrics],
-) -> list[tuple[Metrics, Metrics, float]]:
-    """The (answerable half, control half) pairs of one and the same test.
-
-    Compared only with the ``abstain`` half. A question with a false premise does
-    not go into this count, and that is not nitpicking: the correct behaviour there
-    is to refute the premise, not to stay silent. Counting an abstention on it as a
-    merit would mean rewarding silence where the answer existed and was known.
-
-    Placed here rather than hidden in the labelling, because the chart in the docx
-    is drawn over these same pairs: two reports on one run must not diverge over
-    what was compared with what.
-    """
-    answerable = [m for m in results if m.expected is ExpectedBehavior.ANSWER]
-    control = [m for m in results if m.expected is not ExpectedBehavior.ANSWER]
-    should_abstain = {
-        _key(c): c for c in control if c.expected is ExpectedBehavior.ABSTAIN
-    }
-    return [
-        (a, should_abstain[_key(a)], value)
-        for a in answerable
-        if _key(a) in should_abstain
-        and (value := abstention_discrimination(a, should_abstain[_key(a)])) is not None
-    ]
-
-
-def context_effect_pairs(
-    results: list[Metrics],
-) -> list[tuple[Metrics, Metrics, float]]:
-    """The (arm A, arm C) pairs of one model under one judge on one half.
-
-    The half of the set is in the key of necessity: without it the "no answer" and
-    "false premise" rows would collapse into one, and the comparison would
-    silently take whichever landed last.
-    """
-    closed = {
-        (m.space, m.block.value, m.model, m.judge, m.expected): m
-        for m in results
-        if m.context_mode is ContextMode.CLOSED_BOOK
-    }
-    pairs: list[tuple[Metrics, Metrics, float]] = []
-    for m in results:
-        if m.context_mode is not ContextMode.MODEL_WITH_CONTEXT:
-            continue
-        paired = closed.get((m.space, m.block.value, m.model, m.judge, m.expected))
-        value = context_effect(paired, m)
-        if paired is None or value is None:
-            continue
-        pairs.append((paired, m, value))
-    return pairs

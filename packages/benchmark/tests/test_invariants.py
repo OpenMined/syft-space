@@ -116,14 +116,14 @@ def test_only_the_llm_client_reaches_a_model() -> None:
     )
 
 
-def test_the_document_report_sees_only_aggregates() -> None:
-    """The document is assembled from metrics and reaches for nothing else.
+def test_the_charts_see_only_aggregates() -> None:
+    """The charts are drawn from figures and reach for nothing else.
 
-    It leaves the owner hands further than the audit export does: it is shown to
-    the endpoint consumer. As long as the builder sees only ``Metrics``, there is
-    no corpus text in it by design rather than by the author attentiveness. An
-    import of the database or of the sources package removes that guarantee
-    silently — which is why it is checked here.
+    They go into the run's summary document, which is shown to the endpoint
+    consumer. As long as they see only figures, there is no corpus text in them
+    by design rather than by the author attentiveness. An import of the database
+    or of the sources package removes that guarantee silently — which is why it
+    is checked here.
     """
     forbidden = {
         "syft_benchmark.db",
@@ -132,11 +132,11 @@ def test_the_document_report_sees_only_aggregates() -> None:
         "syft_benchmark.sources.chroma",
         "syft_benchmark.report.audit",
     }
-    for name in ("document.py", "narrative.py", "charts.py"):
+    for name in ("charts.py",):
         path = SRC / "report" / name
         assert (
             not _imports_of(path) & forbidden
-        ), f"{name} reaches for the raw records, though it builds a report from shares"
+        ), f"{name} reaches for the raw records, though it draws from figures"
 
 
 def test_benchmark_holds_no_hub_credentials() -> None:

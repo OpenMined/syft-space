@@ -1,19 +1,19 @@
 <template>
-  <details class="group/run rounded-lg border border-border bg-card">
-    <summary
-      class="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-5 py-3.5 select-none [&::-webkit-details-marker]:hidden"
-    >
-      <ChevronRight
-        class="size-4 text-muted-foreground transition-transform group-open/run:rotate-90"
-      />
-      <span class="flex flex-col">
-        <span class="font-semibold">Run settings</span>
-        <span class="text-xs text-muted-foreground">
-          Scheduled runs and retries. Rarely changed.
-        </span>
-      </span>
-    </summary>
-    <div class="flex flex-col pr-5 pb-4 pl-[46px]">
+  <SetupStep
+    id="bm-limits"
+    title="Limits and schedule"
+    description="When runs start on their own, and when a run stops."
+  >
+    <div class="flex flex-col">
+      <SettingRow
+        label="Stop at spending"
+        help="0 never stops."
+        tip="A run stops once its model calls cost this much."
+        unit="USD"
+        for-id="bm-max-usd"
+      >
+        <NumberInput id="bm-max-usd" v-model="form.maxJobUsd" :min="0" :step="50" />
+      </SettingRow>
       <SettingRow
         label="Run automatically"
         help="Off means a run starts only when you press Run benchmark."
@@ -50,29 +50,15 @@
           </SelectContent>
         </Select>
       </SettingRow>
+    </div>
+
+    <template #advanced>
       <SettingRow
         label="Stop after failures in a row"
         help="A wrong key or a server that is down won’t fix itself. 0 never stops."
         for-id="bm-failures"
       >
         <NumberInput id="bm-failures" v-model="form.maxFailures" :min="0" />
-      </SettingRow>
-      <SettingRow
-        label="Stop at spending"
-        help="0 never stops."
-        tip="A run stops once its model calls cost this much."
-        unit="USD"
-        for-id="bm-max-usd"
-      >
-        <NumberInput id="bm-max-usd" v-model="form.maxJobUsd" :min="0" :step="50" />
-      </SettingRow>
-      <SettingRow
-        label="Reuse identical answers"
-        help="Turn off to measure how much answers vary."
-        for-id="bm-reuse"
-      >
-        <Checkbox id="bm-reuse" v-model="form.reuseAnswers" />
-        <span class="text-sm">On</span>
       </SettingRow>
       <SettingRow
         label="Model requests at once"
@@ -86,7 +72,17 @@
           :max="MODEL_CONCURRENCY_MAX"
         />
       </SettingRow>
-      <div v-if="enabled" class="flex flex-wrap items-center justify-between gap-3 pt-3.5">
+      <SettingRow
+        label="Requests to your endpoint at once"
+        help="More doesn’t make it faster on one machine."
+        for-id="bm-concurrency"
+      >
+        <NumberInput id="bm-concurrency" v-model="form.endpointConcurrency" :min="1" :max="32" />
+      </SettingRow>
+    </template>
+
+    <template v-if="enabled" #footer>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-1.5">
         <span class="text-sm text-muted-foreground">
           Stop measuring this endpoint. Settings and past runs are kept.
         </span>
@@ -100,17 +96,14 @@
           Stop measuring
         </Button>
       </div>
-    </div>
-  </details>
+    </template>
+  </SetupStep>
 </template>
 
 <script setup lang="ts">
-/** Scheduling, stop rules and speed, folded away below the five steps. */
-import { ChevronRight } from 'lucide-vue-next'
+/** Spending cap, schedule and speed. */
 import Hint from '@/components/benchmark/Hint.vue'
-
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -122,6 +115,7 @@ import {
 import ChoiceSelect from './ChoiceSelect.vue'
 import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
+import SetupStep from './SetupStep.vue'
 import { COMBINE_PERIODS, MODEL_CONCURRENCY_MAX, SCHEDULES, type SetupForm } from './setupForm'
 
 defineProps<{

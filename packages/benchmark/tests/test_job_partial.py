@@ -53,7 +53,6 @@ def _measure(monkeypatch: pytest.MonkeyPatch) -> Measured:
     monkeypatch.setattr(
         "syft_benchmark.scheduler.evaluation_gate", lambda key, conf, **_: ""
     )
-    monkeypatch.setattr("syft_benchmark.scheduler.summarize", lambda *a: None)
 
     async def fake_run_pass(space: Any, mode: Any, **kwargs: Any) -> list[RunReport]:
         model = kwargs["subject"].model

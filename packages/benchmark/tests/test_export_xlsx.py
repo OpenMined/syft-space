@@ -16,7 +16,7 @@ from syft_benchmark.db import Job, QaPair, Result, Run, session_scope
 from syft_benchmark.db.models import WriterCall
 from syft_benchmark.generation import decisions
 from syft_benchmark.generation.recorded import PASSAGE_MARK
-from syft_benchmark.report import export_xlsx, job_params, run_questions
+from syft_benchmark.report import export_xlsx, job_params, run_questions, run_view
 
 from support import console_auth
 
@@ -368,23 +368,26 @@ def test_the_workbook_holds_every_part_in_order(client: TestClient, clean: Any) 
     wb = _download(client, auth)
     assert wb.sheetnames == list(export_xlsx.SHEETS)
 
-    for name in export_xlsx.SHEETS:
+    for name in export_xlsx.SHEETS[1:]:
         ws = wb[name]
         assert ws.freeze_panes == "A2"
         assert ws.auto_filter.ref.startswith("A1:")
+        assert ws["A1"].font.bold
 
-    run = {row["Field"]: row["Value"] for row in _sheet(wb, "Run")}
-    assert run["Endpoint"] == "Support KB"
-    assert run["Duration (s)"] == 3240
-    assert run["Cost total (USD)"] == 1.4
-    assert run["Cost: subjects (USD)"] == 0.9
-    assert run["Key spend delta (USD)"] == 1.5
-    assert run["Phase: evaluate (s)"] == 2400
-    assert run["Concurrency: model"] == 8
-    assert run["Web check model"] == "web/model"
-    assert run["Written"] == 7
-    assert run["Asked"] == 3
-    assert run["Settings: context_docs"] == 3
+    settings = {(r["Group"], r["Setting"]): r["Value"] for r in _sheet(wb, "Settings")}
+    assert settings[("Run", "Endpoint")] == "Support KB"
+    assert settings[("Run", "Duration (s)")] == 3240
+    assert settings[("Run", "Started (UTC)")] == datetime(2026, 9, 1, 6, 1)
+    assert settings[("Cost (USD)", "Total")] == 1.4
+    assert settings[("Cost (USD)", "subjects")] == 0.9
+    assert settings[("Cost (USD)", "Key spend delta")] == 1.5
+    assert settings[("Timing", "Phase: evaluate (s)")] == 2400
+    assert settings[("Timing", "Concurrency: model")] == 8
+    assert settings[("Models", "Web check model")] == "web/model"
+    assert settings[("Models", "Judge panel (launch)")] == f"{J1}, {J2}"
+    assert settings[("Questions", "Written")] == 7
+    assert settings[("Questions", "Asked")] == 3
+    assert settings[("Answer settings", "context_docs")] == 3
 
     generated = _sheet(wb, "Generated")
     assert [r["Question id"] for r in generated] == [
@@ -485,6 +488,101 @@ def test_the_workbook_holds_every_part_in_order(client: TestClient, clean: Any) 
     assert [r["Part"] for r in timing] == ["total", "phase", "phase", "pass", "calls"]
 
 
+def _summary(wb: Any) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """The Summary's facts, its per-model table and the table's header row."""
+    rows = list(wb["Summary"].iter_rows(values_only=True))
+    blank = next(i for i, row in enumerate(rows) if not any(row))
+    facts = {row[0]: row[1] for row in rows[:blank]}
+    head = rows[blank + 1]
+    table = []
+    for row in rows[blank + 2 :]:
+        if not any(row):
+            break
+        table.append(dict(zip(head, row, strict=True)))
+    return facts, table, blank + 2
+
+
+def test_the_summary_reads_the_run_figures(client: TestClient, clean: Any) -> None:
+    """The per-model table holds the aggregate's figures, rates as numbers in
+    a % format, the lift in points."""
+    auth = console_auth(client, KEY, endpoint="Support KB")
+    _seed()
+    wb = _download(client, auth)
+    facts, table, head_row = _summary(wb)
+    assert facts["Endpoint"] == "Support KB"
+    assert facts["Run"] == JOB
+    assert facts["Started (UTC)"] == datetime(2026, 9, 1, 6, 1)
+    assert facts["Duration (min)"] == 54
+    assert facts["Questions written"] == 7
+    assert facts["Questions asked"] == 3
+    assert facts["Judges"] == f"{J1} (primary), {J2}"
+    assert facts["Cost (USD)"] == 1.4
+    assert wb["Summary"].auto_filter.ref.startswith(f"A{head_row}:")
+
+    with session_scope() as session:
+        job = session.get(Job, JOB)
+        assert job is not None
+        report = run_view.report_part(session, job)
+    expected = {m["model"]: m for m in report["models"]}
+    assert [r["Model"] for r in table] == [m["model"] for m in report["models"]]
+    m1 = next(r for r in table if r["Model"] == M1)
+    assert (m1["Asked"], m1["Graded alone"], m1["Right alone"]) == (2, 1, 0)
+    assert m1["Rate alone"] == expected[M1]["rate_alone"] == 0
+    assert m1["Rate with"] == expected[M1]["rate_with"] == 1
+    assert m1["Lift (pts)"] == expected[M1]["lift"] == 100
+    assert m1["Fixed by data"] == 1
+    # The likely range is the aggregate's; without one the columns go.
+    if expected[M1].get("lift_low") is None:
+        assert "Likely low (pts)" not in m1
+    else:
+        assert m1["Likely low (pts)"] == expected[M1]["lift_low"]
+        assert m1["Likely high (pts)"] == expected[M1]["lift_high"]
+
+    ws = wb["Summary"]
+    cols = list(table[0])
+    row = head_row + 1 + [r["Model"] for r in table].index(M1)
+    assert ws.cell(row, cols.index("Rate with") + 1).number_format == "0.0%"
+    assert ws.cell(row, cols.index("Lift (pts)") + 1).number_format == "+0;-0;0"
+
+
+def test_the_questions_sheet_sets_the_verdicts_side_by_side(
+    client: TestClient, clean: Any
+) -> None:
+    """One row per question and model with an answer in the measured arms,
+    in the question order; the outcome as the run page groups it."""
+    auth = console_auth(client, KEY, endpoint="Support KB")
+    _seed()
+    with session_scope() as session:
+        row = session.get(QaPair, "qa1")
+        assert row is not None
+        row.meta = {**(row.meta or {}), "article_date": "2026-08-30"}
+    wb = _download(client, auth)
+    questions = _sheet(wb, "Questions")
+    # Models in the run page's order: by accuracy with the data, then name.
+    assert [(r["Question id"], r["Model"]) for r in questions] == [
+        ("m1", M1),
+        ("qa1", M2),
+        ("qa1", M1),
+    ]
+    qa1 = questions[2]
+    assert (qa1["Verdict alone"], qa1["Verdict with"]) == ("abstain", "correct")
+    assert qa1["Outcome"] == "fixed by data"
+    assert qa1["Overridden"] == "no"
+    assert qa1["Question"] == "Question qa1?"
+    assert qa1["Right answer"] == "Answer qa1"
+    assert qa1["Article"] == "Article qa1"
+    assert qa1["Article date"] == datetime(2026, 8, 30)
+    assert questions[1]["Verdict alone"] is None
+    assert questions[1]["Outcome"] is None
+
+    kinds = _sheet(wb, "By kind")
+    assert [(r["Kind"], r["Model"]) for r in kinds] == [
+        ("named_entity_masking", M1),
+        ("qa", M2),
+        ("qa", M1),
+    ]
+
+
 def test_a_build_only_job_and_older_records(client: TestClient, clean: Any) -> None:
     auth = console_auth(client, KEY, endpoint="Support KB")
     _seed(answers=False)
@@ -524,7 +622,7 @@ def test_the_material_types_sheet(client: TestClient, clean: Any) -> None:
     pooled = {r["Material type"]: r for r in rows if r["Model"] == "all models"}
     assert list(pooled) == ["column or opinion", "news report", "not named"]
     news = pooled["news report"]
-    assert (news["Articles"], news["Written"], news["In the figures"]) == (1, 2, 1)
+    assert (news["Articles"], news["Written"], news["Asked"]) == (1, 2, 1)
     assert news["Kept"] == 2 and news["Yield"] == 1
     # Each model's figures on the type follow its pooled row.
     at = rows.index(next(r for r in rows if r is news))

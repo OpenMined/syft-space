@@ -32,6 +32,11 @@ export function pointsRange(lo: number | null, hi: number | null): string {
   return a === b ? a : `${a} to ${b}`
 }
 
+/** A lift's likely range: `likely +2 to +22`; null when it was not computed. */
+export function likelyText(lo: number | null | undefined, hi: number | null | undefined) {
+  return typeof lo === 'number' && typeof hi === 'number' ? `likely ${pointsRange(lo, hi)}` : null
+}
+
 /** A bar's CSS width for a share, clamped to 0–100%. */
 export function barWidth(share: number | null | undefined): string {
   return `${Math.min(Math.max(share ?? 0, 0), 1) * 100}%`

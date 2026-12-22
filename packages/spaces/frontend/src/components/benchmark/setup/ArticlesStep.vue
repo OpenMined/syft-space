@@ -3,7 +3,7 @@
     id="bm-articles"
     :step="1"
     title="Your articles"
-    description="Each run uses the articles added to your Syft Space in the 24 hours before it starts."
+    description="Each run uses the articles added to your Syft Space in the time window before it starts."
   >
     <div
       class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-md border border-border bg-muted/30 px-3.5 py-3 text-sm"
@@ -34,11 +34,10 @@
     <p class="text-xs text-muted-foreground">
       Connect a source such as WordPress to add new articles automatically, or upload files by hand.
     </p>
-
-    <template #advanced>
+    <div class="flex flex-col">
       <SettingRow
         label="Time window"
-        help="1 means articles added in the last 24 hours."
+        help="1 means articles added in the last 24 hours; 0, every article so far."
         unit="days"
         for-id="bm-window"
       >
@@ -51,6 +50,9 @@
       >
         <ChoiceSelect id="bm-mode" v-model="form.datasetMode" :choices="DATASET_MODES" />
       </SettingRow>
+    </div>
+
+    <template #advanced>
       <SettingRow
         label="Sections to skip"
         help="Address sections whose articles get no questions, such as /opinion/. Empty: none."

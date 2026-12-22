@@ -206,7 +206,7 @@ Run reports, under `/console/report`:
 | `GET /runs/{job}/questions/{qa}` | One question in full |
 | `GET /runs/{job}/questions/{qa}/fragments` | The passages sent with the arm C answer |
 | `GET /runs/{job}/summary.docx` | The run's summary document: figures only |
-| `GET /runs/{job}/export.xlsx` | Everything in the run, full texts: sheets Run, Material types (results and yield by article type), Generated, Rejected, Kept, Writer calls (the writer-call log: dropped drafts, failed calls), Filter, Answers, Judging, Timing |
+| `GET /runs/{job}/export.xlsx` | The run's figures and everything in it, full texts: sheets Summary (run facts, per-model figures), By kind, Material types (results and yield by article type), Questions (one row per question and model, both verdicts side by side), Generated, Rejected, Kept, Writer calls (the writer-call log: dropped drafts, failed calls), Filter, Answers, Judging, Timing, Settings |
 
 ### Combined runs
 

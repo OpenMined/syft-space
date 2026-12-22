@@ -28,7 +28,7 @@
     <span class="text-xs text-amber-800 dark:text-amber-300">
       {{
         blocked
-          ? 'Pick a different judge in step 5, or remove the model. You can change this rule in step 5’s advanced settings.'
+          ? 'Pick a different judge in step 5, or remove the model. You can change this rule in step 5 under All settings.'
           : 'If you run anyway, that judge’s grades for that model will be flagged in the results.'
       }}
     </span>

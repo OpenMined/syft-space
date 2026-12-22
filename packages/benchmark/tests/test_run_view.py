@@ -501,6 +501,47 @@ def test_the_run_by_material_type(client: TestClient, clean: Any) -> None:
     assert _model(report, M2)["materials"][0]["material_type"] == "news"
 
 
+def test_every_lift_carries_its_likely_range(client: TestClient, clean: Any) -> None:
+    auth = console_auth(client, KEY)
+    seed = Seed()
+    news = {"material_type": "news"}
+    outcomes = {
+        "q1": ("hallucinate", "correct"),
+        "q2": ("correct", "correct"),
+        "q3": ("abstain", "abstain"),
+        "q4": ("correct", "hallucinate"),
+        "q5": ("hallucinate", "correct"),
+        # Graded alone only: in the rates, not in the range.
+        "q6": ("correct", "technical"),
+    }
+    for qa, (alone, with_) in outcomes.items():
+        seed.pair(qa, job_id=JOB, meta=news)
+        seed.answer(qa, M1, "alone", alone)
+        seed.answer(qa, M1, "with", with_)
+    # Never asked alone: nothing is paired.
+    seed.answer("q1", M2, "with", "correct")
+    seed.save()
+
+    report = _report(client, auth)
+    m1 = _model(report, M1)
+    assert (m1["rate_alone"], m1["rate_with"], m1["lift"]) == (0.5, 0.6, 10)
+    # Paired: 1 right in both, 2 fixed, 1 lost, 1 wrong in both.
+    expected = {"lift_low": -36, "lift_high": 63}
+    assert {k: m1[k] for k in expected} == expected
+    (kind,) = m1["kinds"]
+    assert {k: kind[k] for k in expected} == expected
+    (own_type,) = m1["materials"]
+    assert {k: own_type[k] for k in expected} == expected
+    (pooled,) = (r for r in report["materials"] if r["material_type"] == "news")
+    assert {k: pooled[k] for k in expected} == expected
+    summary = next(m for m in report["run"]["models"] if m["model"] == M1)
+    assert {k: summary[k] for k in expected} == expected
+
+    m2 = _model(report, M2)
+    assert m2["lift"] is None
+    assert (m2["lift_low"], m2["lift_high"]) == (None, None)
+
+
 def test_a_run_without_material_types_has_no_breakdown(
     client: TestClient, clean: Any
 ) -> None:
@@ -1040,7 +1081,8 @@ def test_the_summary_document(client: TestClient, clean: Any) -> None:
     )
     with zipfile.ZipFile(io.BytesIO(got.content)) as docx:
         body = docx.read("word/document.xml").decode()
-    assert M1 in body and "+100 pts" in body
+    assert "Model One" in body and "+100" in body
+    assert "How this was tested" in body
     assert "SECRET QUESTION TEXT" not in body
 
 

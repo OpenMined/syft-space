@@ -162,6 +162,14 @@ class TargetRequest(BaseModel):
             "omitted — the stored ones are kept"
         ),
     )
+    preset: str | None = Field(
+        default=None,
+        max_length=64,
+        description=(
+            "The preset the settings started from: a built-in key or a saved "
+            "preset's id; empty — none; omitted — the stored one is kept"
+        ),
+    )
 
 
 class JobResponse(BaseModel):
@@ -224,6 +232,7 @@ class TargetResponse(BaseModel):
     schedule: str = ""
     schedule_at: str = ""
     combine_periods: list[str] = Field(default_factory=list)
+    preset: str = Field(default="", description="The preset the settings started from")
     # Next scheduled run in UTC, as reported by the benchmark.
     next_run_at: datetime | None = None
 
@@ -337,3 +346,37 @@ class CombineRequest(CombineMembersRequest):
     """Runs to combine, or to check whether they combine."""
 
     title: str | None = Field(default=None, max_length=200)
+
+
+class PresetRequest(BaseModel):
+    """Save setup values under a name, or change a saved preset."""
+
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    values: dict[str, Any] = Field(
+        default_factory=dict,
+        description="The setup page's fields and their values, stored unread",
+    )
+
+    @field_validator("name", "description")
+    @classmethod
+    def _trimmed(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("name")
+    @classmethod
+    def _named(cls, value: str) -> str:
+        if not value:
+            raise ValueError("A preset needs a name")
+        return value
+
+
+class PresetResponse(BaseModel):
+    """A saved preset."""
+
+    id: UUID
+    name: str
+    description: str = ""
+    values: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

@@ -516,7 +516,6 @@ def test_a_measurement_hands_its_launch_down_to_the_runs(
         return []
 
     monkeypatch.setattr(scheduler, "arun_pass", fake_run_pass)
-    monkeypatch.setattr(scheduler, "summarize", lambda *a, **k: None)
 
     conf = Settings(
         arms=[ContextMode.CLOSED_BOOK],
@@ -562,7 +561,6 @@ def test_a_refused_name_is_not_asked_in_the_passes_still_to_come(
     )
     monkeypatch.setattr(sched, "subject_providers", lambda conf: [bad, good])
     monkeypatch.setattr(sched, "judge_providers", lambda conf: [judge])
-    monkeypatch.setattr(sched, "summarize", lambda *args, **kwargs: None)
 
     asked: list[str] = []
 

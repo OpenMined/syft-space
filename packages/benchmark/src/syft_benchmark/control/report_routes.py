@@ -577,6 +577,7 @@ def download_summary(job_id: str, auth: ConsoleGuard) -> Response:
         report = run_view.report_part(
             session, job, configured=lambda: target_panel(target, auth.settings)
         )
+        report["method"] = {**report["method"], **job_params.how_tested(job)}
         title = target.title or target.endpoint or target.key
         name = filename(target.endpoint or target.key, job.created_at)
     return Response(

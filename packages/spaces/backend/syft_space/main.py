@@ -33,8 +33,13 @@ from syft_space.components.auth.dependencies import bearer_scheme
 from syft_space.components.auth.middleware import AdminKeyMiddleware
 from syft_space.components.auth.public import discover_public_routes, public_route
 from syft_space.components.benchmarks.handlers import BenchmarkHandler
+from syft_space.components.benchmarks.presets import (
+    PresetHandler,
+    build_preset_routes,
+)
 from syft_space.components.benchmarks.repository import (
     BenchmarkConnectionRepository,
+    BenchmarkPresetRepository,
     BenchmarkTargetRepository,
 )
 from syft_space.components.benchmarks.routes import build_benchmark_routes
@@ -506,6 +511,7 @@ marketplace_repository = MarketplaceRepository(database)
 wallet_repository = WalletRepository(database)
 benchmark_connection_repository = BenchmarkConnectionRepository(database)
 benchmark_target_repository = BenchmarkTargetRepository(database)
+benchmark_preset_repository = BenchmarkPresetRepository(database)
 
 # Explicit type registration - no import side effects
 logger.info("Registering sources ...")
@@ -741,6 +747,7 @@ benchmark_handler = BenchmarkHandler(
     dataset_registry=DATASET_TYPE_REGISTRY,
     settings_repository=settings_repository,
 )
+benchmark_preset_handler = PresetHandler(benchmark_preset_repository)
 
 # Initialize ingestion handler
 ingestion_handler = IngestionHandler(
@@ -785,6 +792,7 @@ router.include_router(build_ingestion_routes(ingestion_handler))
 router.include_router(build_marketplace_routes(marketplace_handler))
 router.include_router(build_settings_routes(settings_handler))
 if app_settings.benchmark_enabled:
+    router.include_router(build_preset_routes(benchmark_preset_handler))
     router.include_router(build_benchmark_routes(benchmark_handler))
 router.include_router(build_feedback_routes(feedback_handler))
 router.include_router(build_wallet_routes(wallet_handler))

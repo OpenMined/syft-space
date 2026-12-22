@@ -419,6 +419,7 @@ class BenchmarkHandler:
         out.schedule = target.schedule
         out.schedule_at = target.schedule_at
         out.combine_periods = list(target.combine_periods or [])
+        out.preset = target.preset or ""
         out.next_run_at = await self._next_run_at(connection, slug)
         return out
 
@@ -452,6 +453,8 @@ class BenchmarkHandler:
             target.schedule = request.schedule
             target.schedule_at = request.schedule_at
             target.combine_periods = list(request.combine_periods or []) or None
+            if request.preset is not None:
+                target.preset = request.preset
             target.updated_at = datetime.now(timezone.utc)
             return target
 

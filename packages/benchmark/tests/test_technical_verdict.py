@@ -15,7 +15,7 @@ from syft_benchmark.config import ContextMode, EvalBlock, Settings, Verdict
 from syft_benchmark.control.schemas import VerdictOverride
 from syft_benchmark.db import QaPair, Result, Run, session_scope
 from syft_benchmark.llm import judge_provider
-from syft_benchmark.report.slices import by_generator
+from syft_benchmark.report.metrics import summarize
 from syft_benchmark.runs.judge import (
     ERROR_PREFIX,
     Grade,
@@ -106,14 +106,13 @@ def test_a_failed_judge_call_does_not_enter_a_share(clean: None) -> None:
                 )
             )
 
-    (slice_,) = by_generator(
-        SPACE, ContextMode.CLOSED_BOOK, EvalBlock.DIRECT, model="m"
-    )
-    assert slice_.failed == 1
-    assert slice_.graded == 2
-    assert slice_.correct == 1
-    assert slice_.hallucinate == 1
-    assert slice_.accuracy == 0.5
+    got = summarize(SPACE, ContextMode.CLOSED_BOOK, EvalBlock.DIRECT, model="m")
+    assert got is not None
+    assert got.failed == 1
+    assert got.graded == 2
+    assert got.correct == 1
+    assert got.hallucinate == 1
+    assert got.accuracy == 0.5
 
 
 @pytest.mark.needs_db

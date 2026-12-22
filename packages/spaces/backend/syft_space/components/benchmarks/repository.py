@@ -8,6 +8,7 @@ from sqlmodel import col, select
 
 from syft_space.components.benchmarks.entities import (
     BenchmarkConnection,
+    BenchmarkPreset,
     BenchmarkTarget,
 )
 from syft_space.components.shared.database import AsyncBaseRepository, AsyncDatabase
@@ -102,3 +103,35 @@ class BenchmarkTargetRepository(AsyncBaseRepository[BenchmarkTarget]):
             row.updated_at = datetime.now(timezone.utc)
             session.add(row)
             await session.commit()
+
+
+class BenchmarkPresetRepository(AsyncBaseRepository[BenchmarkPreset]):
+    """Presets: setup values saved under a name, per tenant."""
+
+    def __init__(self, db: AsyncDatabase):
+        super().__init__(db, BenchmarkPreset)
+
+    async def list_for_tenant(self, tenant_id: UUID) -> list[BenchmarkPreset]:
+        async with self.db.get_session() as session:
+            rows = await session.exec(
+                select(BenchmarkPreset)
+                .where(BenchmarkPreset.tenant_id == tenant_id)
+                .order_by(col(BenchmarkPreset.name))
+            )
+            return list(rows.all())
+
+    async def get(self, tenant_id: UUID, preset_id: UUID) -> BenchmarkPreset | None:
+        async with self.db.get_session() as session:
+            row = await session.get(BenchmarkPreset, preset_id)
+            return row if row and row.tenant_id == tenant_id else None
+
+    async def named(self, tenant_id: UUID, name: str) -> BenchmarkPreset | None:
+        """The tenant's preset with this name, case ignored."""
+        async with self.db.get_session() as session:
+            rows = await session.exec(
+                select(BenchmarkPreset).where(
+                    BenchmarkPreset.tenant_id == tenant_id,
+                    func.lower(BenchmarkPreset.name) == name.lower(),
+                )
+            )
+            return rows.first()

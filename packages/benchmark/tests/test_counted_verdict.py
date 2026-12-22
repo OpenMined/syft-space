@@ -26,8 +26,7 @@ from syft_benchmark.db import QaPair, Result, Run, session_scope
 from syft_benchmark.db.models import Job
 from syft_benchmark.report import metrics as metrics_mod
 from syft_benchmark.report.counted import pick
-from syft_benchmark.report.metrics import judges_seen, summarize
-from syft_benchmark.report.slices import judge_agreement
+from syft_benchmark.report.metrics import summarize
 from syft_benchmark.runs import judge as run_judge
 from syft_benchmark.runs import status as status_mod
 from syft_benchmark.runs.judge import ERROR_PREFIX, Grade
@@ -173,19 +172,6 @@ def test_the_panel_order_decides_which_judge_is_primary(
     assert got is not None
     # The second judge leads now; the override still wins on p2.
     assert (got.graded, got.correct, got.hallucinate) == (4, 1, 3)
-
-
-@pytest.mark.needs_db
-def test_an_override_is_not_a_judge(clean: None) -> None:
-    _seed(job=None)
-
-    seen = judges_seen(SPACE, ContextMode.MODEL_WITH_CONTEXT, EvalBlock.DIRECT)
-
-    assert seen == sorted([PRIMARY, SECOND])
-    pairs = judge_agreement(SPACE, ContextMode.MODEL_WITH_CONTEXT, EvalBlock.DIRECT)
-    assert [(p.left, p.right) for p in pairs] == [(PRIMARY, SECOND)]
-    # Shared: p1, p2, p4 — all three disagree.
-    assert (pairs[0].shared, pairs[0].agreed) == (3, 0)
 
 
 @pytest.mark.needs_db

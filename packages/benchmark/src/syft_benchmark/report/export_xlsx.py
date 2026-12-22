@@ -1,12 +1,19 @@
-"""The Excel export of one run (job): everything that took part, full texts.
+"""The Excel export of one run (job): the figures, and everything that took
+part, full texts. An internal working file for analysis.
 
-Ten sheets (report API, "Excel export"): Run, Material types, Generated,
-Rejected, Kept, Writer calls, Filter, Answers, Judging, Timing. A combined run
-adds a Members sheet after Run; its Filter, Answers and Judging rows lead with
-the member job, and "Counted" marks only the observation its figures count.
-Rows follow the question order (``question_order``). A text longer than an
-Excel cell holds continues in "(part 2)", "(part 3)" columns of the same row.
-What a run did not record is left empty.
+Sheets (``SHEETS``): Summary (run facts and the per-model table), By kind,
+Material types, Questions (one row per question and model, both counted
+verdicts side by side), the row-level sheets Generated, Rejected, Kept,
+Writer calls, Filter, Answers, Judging, Timing, and Settings last. Every
+figure is read from the run's aggregate (``run_view``), the one the run page
+shows. A combined run adds a Members sheet after Summary; its Filter,
+Answers and Judging rows lead with the member job, and "Counted" marks only
+the observation its figures count.
+
+Rows follow the question order (``question_order``). Rates are numbers in a
+% format, lifts in points, timestamps Excel dates in UTC. A text longer than
+an Excel cell holds continues in "(part 2)", "(part 3)" columns of the same
+row. What a run did not record is left empty.
 
 Written with openpyxl in write-only mode: one sheet's rows are built in memory
 (the part columns must be known before the header), written, then dropped.
@@ -19,7 +26,7 @@ import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import IO, Any
 
 from openpyxl import Workbook
@@ -27,6 +34,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.datetime import to_excel
 from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -81,8 +89,10 @@ CELL_LIMIT = 32_767
 MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 SHEETS = (
-    "Run",
+    "Summary",
+    "By kind",
     "Material types",
+    "Questions",
     "Generated",
     "Rejected",
     "Kept",
@@ -91,7 +101,10 @@ SHEETS = (
     "Answers",
     "Judging",
     "Timing",
+    "Settings",
 )
+# A combined run lists its member runs after the Summary.
+COMBINED_SHEETS = (SHEETS[0], "Members", *SHEETS[1:])
 
 TEXT_METRICS = ("bleu", "rouge1_f", "rouge2_f", "rougeL_f", "bertscore_f1")
 UNKNOWN = "unknown"
@@ -121,17 +134,52 @@ def filename(endpoint: str, created_at: datetime | None) -> str:
 # --- cells ------------------------------------------------------------------
 
 
+# Number formats. A rate is a share (0.42) shown as 42.0%; a lift is in
+# points.
+PCT = "0.0%"
+POINTS = "+0;-0;0"
+DATE = "yyyy-mm-dd"
+DATETIME = "yyyy-mm-dd hh:mm:ss"
+_TIME_FORMATS = (DATE, DATETIME)
+
+
 @dataclass(frozen=True, slots=True)
 class Col:
     title: str
     width: float = 14
     # Free text: wrapped. Any column splits into parts past the cell limit.
     long: bool = False
+    # The number format of the column's numbers; DATE and DATETIME also read
+    # ISO texts as Excel dates (UTC).
+    fmt: str | None = None
+    # Left out of the sheet when no row has a value.
+    optional: bool = False
 
 
 def _text(value: Any) -> str:
     """A cell-safe string (no control characters Excel refuses)."""
     return str(ILLEGAL_CHARACTERS_RE.sub("", str(value)))
+
+
+def _naive(value: datetime) -> datetime:
+    """A UTC datetime without its zone: Excel keeps no zone."""
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def _parsed(text: str, fmt: str) -> datetime | date | None:
+    """An ISO date or timestamp as a cell date; None — not one."""
+    try:
+        if fmt == DATE and len(text) == 10:
+            return date.fromisoformat(text)
+        return _naive(datetime.fromisoformat(text))
+    except ValueError:
+        return None
+
+
+def _scalar(value: Any) -> bool:
+    return isinstance(value, str | int | float) and not isinstance(value, bool)
 
 
 def _value(value: Any) -> Any:
@@ -143,7 +191,11 @@ def _value(value: Any) -> Any:
     if isinstance(value, int | float):
         return value
     if isinstance(value, datetime):
-        return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        return _naive(value)
+    if isinstance(value, date):
+        return value
+    if isinstance(value, list) and all(_scalar(v) for v in value):
+        return _text(", ".join(str(v) for v in value)) or None
     if isinstance(value, dict | list):
         return _text(json.dumps(value, ensure_ascii=False, default=str))
     return _text(value)
@@ -158,25 +210,134 @@ class _Styles:
     costs more than writing it."""
 
     def __init__(self, ws: WriteOnlyWorksheet) -> None:
-        def resolved(**style: Any) -> Any:
-            cell = WriteOnlyCell(ws)
-            for name, value in style.items():
-                setattr(cell, name, value)
-            return cell._style
+        self._ws = ws
+        self._found: dict[tuple[bool, bool, str | None], Any] = {}
+        self.head = self.of(bold=True, wrap=True)
+        self.bold = self.of(bold=True)
+        self.top = self.of()
 
-        self.bold = resolved(font=Font(bold=True))
-        self.wrap = resolved(alignment=Alignment(wrap_text=True, vertical="top"))
-        self.top = resolved(alignment=Alignment(vertical="top"))
+    def of(
+        self, *, bold: bool = False, wrap: bool = False, fmt: str | None = None
+    ) -> Any:
+        key = (bold, wrap, fmt)
+        if key not in self._found:
+            cell = WriteOnlyCell(self._ws)
+            if bold:
+                cell.font = Font(bold=True)
+            cell.alignment = Alignment(wrap_text=wrap, vertical="top")
+            if fmt:
+                cell.number_format = fmt
+            self._found[key] = cell._style
+        return self._found[key]
 
 
-def _cell(ws: WriteOnlyWorksheet, value: Any, style: Any) -> Any:
-    if value is None or isinstance(value, int | float):
-        return value
+@dataclass(frozen=True, slots=True)
+class _ColStyle:
+    text: Any
+    # None — numbers go in unstyled (the fastest write).
+    number: Any
+    time: Any
+
+
+def _col_style(style: _Styles, col: Col) -> _ColStyle:
+    return _ColStyle(
+        text=style.of(wrap=col.long),
+        number=style.of(fmt=col.fmt) if col.fmt else None,
+        time=style.of(fmt=col.fmt if col.fmt in _TIME_FORMATS else DATETIME),
+    )
+
+
+def _cell(ws: WriteOnlyWorksheet, value: Any, style: _ColStyle) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, int | float):
+        if style.number is None:
+            return value
+        cell = WriteOnlyCell(ws, value)
+        cell._style = style.number
+        return cell
+    if isinstance(value, datetime | date):
+        # As Excel's day number: quicker to write than a date.
+        cell = WriteOnlyCell(ws, to_excel(value))
+        cell._style = style.time
+        return cell
     cell = WriteOnlyCell(ws, value)
     # A text starting with "=" is text, not a formula.
     cell.data_type = "s"
-    cell._style = style
+    cell._style = style.text
     return cell
+
+
+@dataclass(slots=True)
+class _Table:
+    """A sheet's table ready to write: headers with part columns where a
+    text runs past the cell limit."""
+
+    headers: list[str]
+    cols: list[Col]
+    # How many cell columns each column takes.
+    parts: list[int]
+    cells: list[list[Any]]
+
+
+def _table(cols: Sequence[Col], rows: Sequence[Sequence[Any]]) -> _Table:
+    cols = list(cols)
+    keep = [
+        i
+        for i, col in enumerate(cols)
+        if not col.optional or any(row[i] not in (None, "") for row in rows)
+    ]
+    if len(keep) < len(cols):
+        cols = [cols[i] for i in keep]
+        rows = [[row[i] for i in keep] for row in rows]
+    cells = [[_value(v) for v in row] for row in rows]
+    for i, col in enumerate(cols):
+        if col.fmt in _TIME_FORMATS:
+            for row in cells:
+                if isinstance(row[i], str):
+                    row[i] = _parsed(row[i], col.fmt) or row[i]
+    parts = [1] * len(cols)
+    for row in cells:
+        for i, value in enumerate(row):
+            if isinstance(value, str) and len(value) > CELL_LIMIT:
+                parts[i] = max(parts[i], math.ceil(len(value) / CELL_LIMIT))
+    headers: list[str] = []
+    for col, n in zip(cols, parts, strict=True):
+        headers += [
+            col.title if k == 1 else f"{col.title} (part {k})" for k in range(1, n + 1)
+        ]
+    return _Table(headers, cols, parts, cells)
+
+
+def _emit(ws: WriteOnlyWorksheet, style: _Styles, table: _Table) -> None:
+    """The table's header and rows, appended to ``ws``."""
+    styles: list[_ColStyle] = []
+    for col, n in zip(table.cols, table.parts, strict=True):
+        styles += [_col_style(style, col)] * n
+    head = []
+    for title in table.headers:
+        cell = WriteOnlyCell(ws, title)
+        cell.data_type = "s"
+        cell._style = style.head
+        head.append(cell)
+    ws.append(head)
+    for row in table.cells:
+        out: list[Any] = []
+        for value, n in zip(row, table.parts, strict=True):
+            if n == 1:
+                out.append(value)
+                continue
+            chunks: list[Any] = _parts(value) if isinstance(value, str) else [value]
+            out.extend([*chunks, *([None] * (n - len(chunks)))])
+        ws.append([_cell(ws, v, styles[i]) for i, v in enumerate(out)])
+
+
+def _widths(ws: WriteOnlyWorksheet, table: _Table) -> None:
+    n = 1
+    for col, k in zip(table.cols, table.parts, strict=True):
+        for _ in range(k):
+            ws.column_dimensions[get_column_letter(n)].width = col.width
+            n += 1
 
 
 def _sheet(
@@ -185,50 +346,44 @@ def _sheet(
     cols: Sequence[Col],
     rows: Sequence[Sequence[Any]],
 ) -> None:
-    """One sheet: header, part columns where a text runs past the limit."""
-    cells = [[_value(v) for v in row] for row in rows]
-    parts = [1] * len(cols)
-    for row in cells:
-        for i, value in enumerate(row):
-            if isinstance(value, str) and len(value) > CELL_LIMIT:
-                parts[i] = max(parts[i], math.ceil(len(value) / CELL_LIMIT))
-
-    headers: list[str] = []
-    widths: list[float] = []
-    wraps: list[bool] = []
-    for col, n in zip(cols, parts, strict=True):
-        for k in range(1, n + 1):
-            headers.append(col.title if k == 1 else f"{col.title} (part {k})")
-            widths.append(col.width)
-            wraps.append(col.long)
-
+    """One sheet: a frozen, filtered header, then the rows."""
+    table = _table(cols, rows)
     ws = wb.create_sheet(name)
     style = _Styles(ws)
-    for i, width in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(i)].width = width
+    _widths(ws, table)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(cells) + 1}"
-    head = []
-    for title in headers:
-        cell = WriteOnlyCell(ws, title)
-        cell.data_type = "s"
-        cell._style = style.bold
-        head.append(cell)
-    ws.append(head)
-    for row in cells:
-        out: list[Any] = []
-        for value, n in zip(row, parts, strict=True):
-            if n == 1:
-                out.append(value)
-                continue
-            chunks: list[Any] = _parts(value) if isinstance(value, str) else [value]
-            out.extend([*chunks, *([None] * (n - len(chunks)))])
-        ws.append(
-            [
-                _cell(ws, v, style.wrap if wraps[i] else style.top)
-                for i, v in enumerate(out)
-            ]
-        )
+    last = get_column_letter(len(table.headers))
+    ws.auto_filter.ref = f"A1:{last}{len(table.cells) + 1}"
+    _emit(ws, style, table)
+
+
+def _summary_sheet(
+    wb: Workbook,
+    facts: Sequence[tuple[str, Any]],
+    cols: Sequence[Col],
+    rows: Sequence[Sequence[Any]],
+    note: str,
+) -> None:
+    """The Summary sheet: the run's facts, then the per-model table (its
+    header filtered), then a note on how the figures count. Nothing is
+    frozen: the table has a row per model, and freezing its header would
+    pin the facts above it too."""
+    table = _table(cols, rows)
+    ws = wb.create_sheet("Summary")
+    style = _Styles(ws)
+    _widths(ws, table)
+    head_row = len(facts) + 2
+    last = get_column_letter(len(table.headers))
+    ws.auto_filter.ref = f"A{head_row}:{last}{head_row + len(table.cells)}"
+    fact_style = _ColStyle(style.top, None, style.of(fmt=DATETIME))
+    for label, value in facts:
+        name = WriteOnlyCell(ws, label)
+        name._style = style.bold
+        ws.append([name, _cell(ws, _value(value), fact_style)])
+    ws.append([])
+    _emit(ws, style, table)
+    ws.append([])
+    ws.append([_cell(ws, note, fact_style)])
 
 
 # --- reading what was recorded --------------------------------------------
@@ -251,9 +406,9 @@ def _lines(items: Iterable[Any]) -> str:
     return "\n".join(f"- {item}" for item in items)
 
 
-# The run sheet's line for the Exa API engine's searches: already inside the
+# The Settings line for the Exa API engine's searches: already inside the
 # roles' costs and the total.
-EXA_COST_ROW = "Cost: Exa search, included above (USD)"
+EXA_COST_ROW = "Exa search, included above"
 
 # How the answers sheet names a call's search engine (``web_search``).
 ENGINE_NAMES = {"plugin": "Exa via OpenRouter", "native": "native", "exa": "Exa API"}
@@ -307,7 +462,7 @@ PAIR_COLS = (
     Col("Task type", 12),
     Col("Article", 30, long=True),
     Col("File", 24),
-    Col("Article date", 12),
+    Col("Article date", 12, fmt=DATE),
     Col("Material type", 18),
     Col("Passage", 60, long=True),
     Col("Writer model", 26),
@@ -334,7 +489,7 @@ PAIR_COLS = (
     Col("Status reason", 14),
     Col("Status note", 30, long=True),
     Col("Written by job", 34),
-    Col("Written at (UTC)", 20),
+    Col("Written at (UTC)", 20, fmt=DATETIME),
 )
 
 
@@ -473,7 +628,7 @@ WRITER_LOG_COLS = (
     Col("Error", 30, long=True),
     Col("Writer call time (s)", 10),
     Col("Writer call cost (USD)", 10),
-    Col("Called at (UTC)", 20),
+    Col("Called at (UTC)", 20, fmt=DATETIME),
 )
 
 
@@ -533,7 +688,7 @@ FILTER_COLS = (
     Col("Outcome", 10),
     Col("Reason", 16),
     Col("Note", 40, long=True),
-    Col("Decided at (UTC)", 20),
+    Col("Decided at (UTC)", 20, fmt=DATETIME),
     Col("Recorded", 9),
     Col("Written by job", 34),
     Col("Written earlier", 9),
@@ -681,7 +836,7 @@ JUDGING_COLS = (
     Col("Cost (USD)", 10),
     Col("Primary judge", 9),
     Col("Counted", 9),
-    Col("Judged at (UTC)", 20),
+    Col("Judged at (UTC)", 20, fmt=DATETIME),
 )
 _J = {col.title: n for n, col in enumerate(JUDGING_COLS)}
 
@@ -924,152 +1079,129 @@ def _judging_rows(a: _Answer, primary: str | None, counted: bool) -> list[list[A
     return out
 
 
-# --- the Run sheet ----------------------------------------------------------
+# --- the Settings sheet -----------------------------------------------------
+
+SETTINGS_COLS = (Col("Group", 16), Col("Setting", 40), Col("Value", 70, long=True))
+
+# Launch keys with a group of their own; the other ones go under "Launch".
+_LAUNCH_GROUPS = {
+    job_params.SETTINGS_SNAPSHOT: "Launch settings",
+    "search_profile": "Search profile",
+    job_params.GENERATION_PLAN: "Build plan",
+}
+# Launch keys another group shows.
+_SHOWN = {
+    job_params.COST,
+    job_params.TIMING,
+    job_params.GENERATION,
+    job_params.ARTICLES,
+    job_params.PRIMARY_JUDGE,
+    job_params.JUDGE_POLICY,
+    job_params.WEB_CHECK_MODEL,
+    job_params.WEB_CHECK_PANEL,
+    job_params.SCREENING_VERSION,
+    job_params.GRADING_VERSION,
+    job_params.WEB_CHECK_JUDGE,
+    job_params.JUDGE_PANEL,
+    ARCHIVE_SEARCH,
+}
 
 
-def _flat(prefix: str, value: Any, out: list[list[Any]]) -> None:
+def _flat(prefix: str, value: Any, out: list[tuple[str, Any]]) -> None:
     if isinstance(value, dict) and value:
         for key, inner in value.items():
             _flat(f"{prefix}.{key}" if prefix else str(key), inner, out)
     else:
-        out.append([prefix, value])
+        out.append((prefix, value))
 
 
-def _run_rows(
-    session: Session,
-    job: Job,
-    target: Target,
-    report: dict[str, Any],
-    counts: dict[str, int],
-    asked: int,
+def _grouped(
+    group: str, rows: Iterable[Sequence[Any]], *, empty: bool = False
 ) -> list[list[Any]]:
-    params = dict(job.params or {})
-    run = _dict(report.get("run"))
-    method = _dict(report.get("method"))
-    funnel = _dict(report.get("funnel"))
-    cost = _dict(params.get(job_params.COST))
-    timing = _dict(params.get(job_params.TIMING))
-    rows: list[list[Any]] = [
-        ["Endpoint", target.endpoint or target.key],
-        ["Target", target.key],
-        ["Job", job.id],
-        ["Job kind", job.kind],
-        ["Trigger", job.trigger],
-        ["State", job.state],
-        ["Error", job.error],
-        ["Created (UTC)", job.created_at],
-        ["Started (UTC)", job.started_at],
-        ["Finished (UTC)", job.finished_at],
-        ["Duration (s)", _seconds(job.started_at, job.finished_at)],
-        ["Window (days)", run.get("window_days")],
-        ["Window from", method.get("articles_from")],
-        ["Window to", method.get("articles_to")],
-        ["Articles", run.get("articles")],
-        ["Articles dated", run.get("articles_dated")],
-        ["Articles published from", run.get("articles_first")],
-        ["Articles published to", run.get("articles_last")],
-        ["Articles new this run", run.get("articles_new")],
-        ["Written", counts.get("written")],
-        ["Filter decisions", counts.get("checked")],
-        ["Kept", counts.get("kept")],
-        ["Rejected", counts.get("removed")],
-        ["Filter failed", counts.get("failed")],
-        ["Asked", asked],
-        ["Questions in the figures", run.get("questions")],
-        ["Cost total (USD)", cost.get("total_usd")],
+    """``[group, setting, value]`` rows; one with no value is dropped unless
+    ``empty`` (the launch and answer settings keep an unset setting)."""
+    return [
+        [group, name, value]
+        for name, value in rows
+        if empty or value not in (None, "", [], {})
     ]
-    by_role = _dict(cost.get("by_role"))
-    for role in ("writer", "web_check", "subjects", "judges"):
-        rows.append([f"Cost: {role} (USD)", by_role.get(role)])
-    rows.append([EXA_COST_ROW, cost.get("exa_usd")])
-    for model, usd in _dict(cost.get("web_check_by_model")).items():
-        rows.append([f"Cost: web_check, {model} (USD)", usd])
-    rows += [
-        ["Cost of all priced calls (USD)", cost.get("usd_calls")],
-        ["Key spend before (USD)", cost.get("spend_before")],
-        ["Key spend after (USD)", cost.get("spend_after")],
-        ["Key spend delta (USD)", cost.get("usd")],
-        ["Timing total (s)", timing.get("total_s")],
-    ]
-    for phase in timing.get("phases") or []:
-        if isinstance(phase, dict):
-            rows.append([f"Phase: {phase.get('phase')} (s)", phase.get("s")])
-    models = sorted(
-        set(
-            session.scalars(
-                select(Run.model).where(Run.job_id == job.id, Run.model != "")
-            )
-        )
-    )
-    rows += [
-        ["Tested models", "\n".join(models)],
-        ["Judges", "\n".join(str(j) for j in report.get("judges") or [])],
-        ["Judge panel (launch)", "\n".join(job_params.job_panel(job))],
-        ["Primary judge", params.get(job_params.PRIMARY_JUDGE)],
-        ["Judge policy", params.get(job_params.JUDGE_POLICY)],
-        ["Web check model", params.get(job_params.WEB_CHECK_MODEL)],
-        [
-            "Web check panel",
-            "\n".join(str(m) for m in params.get(job_params.WEB_CHECK_PANEL) or []),
-        ],
-        ["Screening version", params.get(job_params.SCREENING_VERSION)],
-        ["Grading version", params.get(job_params.GRADING_VERSION)],
-        ["Web check judge", params.get(job_params.WEB_CHECK_JUDGE)],
-        ["Question writer", method.get("generator_model")],
-        ["Kinds", "\n".join(str(k) for k in method.get("kinds") or [])],
-    ]
-    concurrency = _dict(timing.get("concurrency"))
-    rows += [
-        ["Concurrency: model", concurrency.get("model")],
-        ["Concurrency: endpoint", concurrency.get("endpoint")],
-        ["Profile", method.get("profile")],
-        ["Excerpts per question", method.get("context_docs")],
-        ["Challenge rounds", method.get("denial_rounds")],
-        ["Repeats", method.get("repeats")],
-    ]
-    rows += _archive_rows(_dict(method.get("archive_search")))
-    for key, value in funnel.items():
-        rows.append([f"Funnel: {key}", value])
 
-    # Everything else the launch kept: the request and settings snapshot.
-    shown = {
-        job_params.COST,
-        job_params.TIMING,
-        job_params.GENERATION,
-        job_params.ARTICLES,
-        job_params.PRIMARY_JUDGE,
-        job_params.JUDGE_POLICY,
-        job_params.WEB_CHECK_MODEL,
-        job_params.WEB_CHECK_PANEL,
-        job_params.SCREENING_VERSION,
-        job_params.GRADING_VERSION,
-        job_params.WEB_CHECK_JUDGE,
-        job_params.JUDGE_PANEL,
-        ARCHIVE_SEARCH,
-    }
-    for key, value in params.items():
-        if key not in shown:
-            _flat(f"Launch: {key}", value, rows)
-    for kind in job_params.generation_of(job):
-        _flat(f"Build: {kind.get('kind')}", kind, rows)
-    rows += _material_rows(job_params.article_records(job))
 
-    # The methodology snapshot of the job's runs; a value that differed
-    # between runs lists each.
+def _when(value: Any) -> Any:
+    """An ISO timestamp as a date cell; anything else as it is."""
+    if isinstance(value, str):
+        return _parsed(value, DATETIME) or value
+    return value
+
+
+def _build_text(kind: dict[str, Any]) -> str:
+    """One kind's build in a line: its counts, then the drafts it dropped."""
+    parts = [
+        f"{key.replace('_', ' ')}: {value}"
+        for key, value in kind.items()
+        if key not in ("kind", "dropped") and value not in (None, "")
+    ]
+    dropped = _dict(kind.get("dropped"))
+    if dropped:
+        parts.append("dropped: " + ", ".join(f"{k} {v}" for k, v in dropped.items()))
+    return "; ".join(parts)
+
+
+def _launch_rows(params: dict[str, Any]) -> list[list[Any]]:
+    """What the launch kept and no other group shows: the settings snapshot
+    (one row per setting), the search profile and the build plan, the rest."""
+    rest: list[tuple[str, Any]] = []
+    rows: list[list[Any]] = []
+    for key in sorted(params):
+        if key in _SHOWN:
+            continue
+        value = params[key]
+        group = _LAUNCH_GROUPS.get(key)
+        if group is None:
+            _flat(key, value, rest)
+            continue
+        found: list[tuple[str, Any]] = []
+        if key == job_params.SETTINGS_SNAPSHOT and isinstance(value, dict):
+            found = sorted(value.items())
+        else:
+            _flat("", value, found)
+        rows += _grouped(group, found, empty=True)
+    return _grouped("Launch", rest, empty=True) + rows
+
+
+def _answer_settings(session: Session, job_ids: Sequence[str]) -> list[list[Any]]:
+    """The methodology snapshot of the jobs' runs; a value that differed
+    between runs lists each."""
     seen: dict[str, list[Any]] = {}
     for run_params in session.scalars(
         select(Run.params).where(
-            Run.job_id == job.id, Run.judge_model != OWNER_OVERRIDE
+            Run.job_id.in_(list(job_ids)), Run.judge_model != OWNER_OVERRIDE
         )
     ):
         for key, value in _dict(run_params).items():
             values = seen.setdefault(str(key), [])
             if value not in values:
                 values.append(value)
-    for key in sorted(seen):
-        values = seen[key]
-        rows.append([f"Settings: {key}", values[0] if len(values) == 1 else values])
-    return rows
+    return _grouped(
+        "Answer settings",
+        [(key, v[0] if len(v) == 1 else v) for key, v in sorted(seen.items())],
+        empty=True,
+    )
+
+
+def _tested_models(session: Session, job_ids: Sequence[str]) -> list[str]:
+    return sorted(
+        set(
+            session.scalars(
+                select(Run.model).where(Run.job_id.in_(list(job_ids)), Run.model != "")
+            )
+        )
+    )
+
+
+def _judges_text(judges: Any, primary: str | None) -> str:
+    """The judges in the order a verdict is counted by, the primary marked."""
+    return ", ".join(f"{j} (primary)" if j == primary else str(j) for j in judges or [])
 
 
 def _hybrid_text(search: dict[str, Any]) -> str | None:
@@ -1084,13 +1216,154 @@ def _hybrid_text(search: dict[str, Any]) -> str | None:
 
 def _archive_rows(search: dict[str, Any]) -> list[list[Any]]:
     """The archive search the run went by; blank where not recorded."""
-    return [
-        ["Archive: embedding model", search.get("embedding_model")],
-        ["Archive: hybrid search", _hybrid_text(search)],
-        ["Archive: chunks asked for", search.get("chunks_asked")],
-        ["Archive: chunks in the prompt", search.get("chunks_in_prompt")],
-        ["Archive: chunk text limit (chars)", search.get("chunk_max_chars")],
+    return _grouped(
+        "Archive search",
+        [
+            ("Embedding model", search.get("embedding_model")),
+            ("Hybrid search", _hybrid_text(search)),
+            ("Chunks asked for", search.get("chunks_asked")),
+            ("Chunks in the prompt", search.get("chunks_in_prompt")),
+            ("Chunk text limit (chars)", search.get("chunk_max_chars")),
+        ],
+    )
+
+
+def _cost_rows(cost: dict[str, Any]) -> list[list[Any]]:
+    rows: list[tuple[str, Any]] = [("Total", cost.get("total_usd"))]
+    rows += [(role, usd) for role, usd in _dict(cost.get("by_role")).items()]
+    rows.append((EXA_COST_ROW, cost.get("exa_usd")))
+    rows += [
+        (f"web_check, {model}", usd)
+        for model, usd in _dict(cost.get("web_check_by_model")).items()
     ]
+    rows += [
+        ("All priced calls", cost.get("usd_calls")),
+        ("Key spend before", cost.get("spend_before")),
+        ("Key spend after", cost.get("spend_after")),
+        ("Key spend delta", cost.get("usd")),
+    ]
+    return _grouped("Cost (USD)", rows)
+
+
+def _method_rows(method: dict[str, Any]) -> list[list[Any]]:
+    return _grouped(
+        "Method",
+        [
+            ("Profile", method.get("profile")),
+            ("Question writer", method.get("generator_model")),
+            ("Kinds", method.get("kinds")),
+            ("Excerpts per question", method.get("context_docs")),
+            ("Challenge rounds", method.get("denial_rounds")),
+            ("Repeats", method.get("repeats")),
+        ],
+    )
+
+
+def _settings_rows(
+    session: Session,
+    job: Job,
+    target: Target,
+    report: dict[str, Any],
+    counts: dict[str, int],
+    asked: int,
+    primary: str | None,
+) -> list[list[Any]]:
+    """The Settings sheet of one run: group, setting, value."""
+    params = dict(job.params or {})
+    run = _dict(report.get("run"))
+    method = _dict(report.get("method"))
+    funnel = _dict(report.get("funnel"))
+    timing = _dict(params.get(job_params.TIMING))
+    concurrency = _dict(timing.get("concurrency"))
+    rows = _grouped(
+        "Run",
+        [
+            ("Endpoint", target.endpoint or target.key),
+            ("Target", target.key),
+            ("Job", job.id),
+            ("Job kind", job.kind),
+            ("Trigger", job.trigger),
+            ("State", job.state),
+            ("Error", job.error),
+            ("Created (UTC)", job.created_at),
+            ("Started (UTC)", job.started_at),
+            ("Finished (UTC)", job.finished_at),
+            ("Duration (s)", _seconds(job.started_at, job.finished_at)),
+            ("Window (days)", run.get("window_days")),
+            ("Window from (UTC)", _when(method.get("articles_from"))),
+            ("Window to (UTC)", _when(method.get("articles_to"))),
+        ],
+    )
+    rows += _grouped(
+        "Articles",
+        [
+            ("Articles", run.get("articles")),
+            ("Dated", run.get("articles_dated")),
+            ("Published from", run.get("articles_first")),
+            ("Published to", run.get("articles_last")),
+            ("New this run", run.get("articles_new")),
+            *_material_rows(job_params.article_records(job)),
+        ],
+    )
+    rows += _grouped(
+        "Questions",
+        [
+            ("Written", counts.get("written")),
+            ("Filter decisions", counts.get("checked")),
+            ("Kept", counts.get("kept")),
+            ("Rejected", counts.get("removed")),
+            ("Filter failed", counts.get("failed")),
+            ("Asked", asked),
+            ("In the figures", run.get("questions")),
+            ("Trick questions", funnel.get("trick")),
+            ("Unchecked", funnel.get("unchecked")),
+            *(
+                (f"Removed: {reason}", n)
+                for reason, n in _dict(funnel.get("removed")).items()
+            ),
+        ],
+    )
+    rows += _cost_rows(_dict(params.get(job_params.COST)))
+    rows += _grouped(
+        "Timing",
+        [
+            ("Total (s)", timing.get("total_s")),
+            *(
+                (f"Phase: {p.get('phase')} (s)", p.get("s"))
+                for p in timing.get("phases") or []
+                if isinstance(p, dict)
+            ),
+            ("Concurrency: model", concurrency.get("model")),
+            ("Concurrency: endpoint", concurrency.get("endpoint")),
+        ],
+    )
+    rows += _grouped(
+        "Models",
+        [
+            ("Tested models", _tested_models(session, [job.id])),
+            ("Judges", _judges_text(report.get("judges"), primary)),
+            ("Judge panel (launch)", job_params.job_panel(job)),
+            ("Primary judge", primary),
+            ("Judge policy", params.get(job_params.JUDGE_POLICY)),
+            ("Web check model", params.get(job_params.WEB_CHECK_MODEL)),
+            ("Web check panel", params.get(job_params.WEB_CHECK_PANEL)),
+            ("Web check judge", params.get(job_params.WEB_CHECK_JUDGE)),
+            ("Screening version", params.get(job_params.SCREENING_VERSION)),
+            ("Grading version", params.get(job_params.GRADING_VERSION)),
+        ],
+    )
+    rows += _method_rows(method)
+    rows += _archive_rows(_dict(method.get("archive_search")))
+    rows += _grouped(
+        "Build",
+        [
+            (str(kind.get("kind")), _build_text(kind))
+            for kind in job_params.generation_of(job)
+        ],
+    )
+    rows += _launch_rows(params)
+    rows += _answer_settings(session, [job.id])
+    return rows
 
 
 def _timing_rows(timing: dict[str, Any]) -> list[list[Any]]:
@@ -1141,22 +1414,127 @@ def _timing_rows(timing: dict[str, Any]) -> list[list[Any]]:
     return [[*row, *[None] * (width - len(row))] for row in rows]
 
 
-RUN_COLS = (Col("Field", 34), Col("Value", 60, long=True))
+# --- the figures: Summary, By kind, Material types, Questions --------------
+# Every figure is read from the run's aggregate (``run_view``), the one the
+# run page shows: nothing is counted again here.
+
+# A breakdown row's figures (``run_view._arm_figures``). Rates are shares of
+# the graded answers; the lift and its likely range are in points.
+_FIGURE_KEYS = (
+    "asked",
+    "graded_alone",
+    "graded_with",
+    "right_alone",
+    "right_with",
+    "rate_alone",
+    "rate_with",
+    "lift",
+    "lift_low",
+    "lift_high",
+    "web_alone",
+    "web_with",
+)
+FIGURE_COLS = (
+    Col("Asked", 8),
+    Col("Graded alone", 9),
+    Col("Graded with", 9),
+    Col("Right alone", 9),
+    Col("Right with", 9),
+    Col("Rate alone", 9, fmt=PCT),
+    Col("Rate with", 9, fmt=PCT),
+    Col("Lift (pts)", 8, fmt=POINTS),
+    Col("Likely low (pts)", 9, fmt=POINTS, optional=True),
+    Col("Likely high (pts)", 9, fmt=POINTS, optional=True),
+    Col("Web-sourced alone", 10),
+    Col("Web-sourced with", 10),
+)
+
+
+def _figure_cells(row: dict[str, Any]) -> list[Any]:
+    return [row.get(key) for key in _FIGURE_KEYS]
+
+
+# Where a question lands by its two counted verdicts (``run_view.group_of``).
+OUTCOME_LABEL = {
+    "fixed": "fixed by data",
+    "either": "right either way",
+    "still": "wrong either way",
+    "worse": "made worse",
+}
+
+MODEL_COLS = (
+    Col("Model", 34),
+    *FIGURE_COLS,
+    Col("Made up alone", 9, fmt=PCT),
+    Col("Made up with", 9, fmt=PCT),
+    Col("Pending", 8),
+    Col("Technical", 9),
+    *(Col(OUTCOME_LABEL[g].capitalize(), 10) for g in run_view.GROUPS),
+)
+
+FIGURES_NOTE = (
+    "Alone: the model answers on its own; with: given the publisher's data. "
+    "Rates are shares of the graded answers; a verdict is the primary judge's, "
+    "an owner override wins. Lift = rate with - rate alone, in points. On a "
+    'trick question "I don\'t know" counts as right.'
+)
+
+
+def _model_rows(report: dict[str, Any]) -> list[list[Any]]:
+    """The Summary's per-model table."""
+    out: list[list[Any]] = []
+    for m in report.get("models") or []:
+        tally = _dict(m.get("tally"))
+        groups = _dict(m.get("groups"))
+        figures = {
+            **m,
+            "web_alone": _dict(tally.get(run_view.ALONE)).get("web_sourced"),
+            "web_with": _dict(tally.get(run_view.WITH)).get("web_sourced"),
+        }
+        out.append(
+            [
+                m.get("model"),
+                *_figure_cells(figures),
+                m.get("made_up_alone"),
+                m.get("made_up_with"),
+                m.get("pending"),
+                m.get("technical"),
+                *(groups.get(g) for g in run_view.GROUPS),
+            ]
+        )
+    return out
+
+
+KIND_COLS = (Col("Kind", 24), Col("Model", 34), *FIGURE_COLS)
+
+
+def _kind_rows(report: dict[str, Any]) -> list[list[Any]]:
+    """Each kind, then each model on it, in the order the run page lists."""
+    models = report.get("models") or []
+    kinds = sorted(
+        {str(k.get("generator")) for m in models for k in m.get("kinds") or []},
+        key=run_view.generator_order,
+    )
+    out: list[list[Any]] = []
+    for kind in kinds:
+        for m in models:
+            for row in m.get("kinds") or []:
+                if row.get("generator") == kind:
+                    out.append([kind, m.get("model"), *_figure_cells(row)])
+    return out
+
+
 # The run by material type (``run_view.material_breakdown``): one row per type
-# with every model pooled, then one per type and model. Accuracy is a share of
-# the graded answers; lift is in points.
+# with every model pooled, then one per type and model.
 MATERIAL_COLS = (
     Col("Material type", 30),
-    Col("Model", 26),
+    Col("Model", 34),
     Col("Articles", 9),
     Col("Excluded", 9),
     Col("Written", 9),
     Col("Kept", 9),
-    Col("Yield", 9),
-    Col("In the figures", 9),
-    Col("Accuracy on its own", 10),
-    Col("Accuracy with data", 10),
-    Col("Lift (points)", 9),
+    Col("Yield", 9, fmt=PCT),
+    *FIGURE_COLS,
 )
 ALL_MODELS = "all models"
 # The type of articles no call named (off, failed, or older runs).
@@ -1165,15 +1543,6 @@ NOT_NAMED = "not named"
 
 def _material_type_rows(report: dict[str, Any]) -> list[list[Any]]:
     """The Material types sheet: each type pooled, then each model on it."""
-
-    def figures(row: dict[str, Any]) -> list[Any]:
-        return [
-            row.get("asked"),
-            row.get("rate_alone"),
-            row.get("rate_with"),
-            row.get("lift"),
-        ]
-
     out: list[list[Any]] = []
     for row in report.get("materials") or []:
         code = str(row.get("material_type") or material.UNKNOWN)
@@ -1187,7 +1556,7 @@ def _material_type_rows(report: dict[str, Any]) -> list[list[Any]]:
                 row.get("written"),
                 row.get("kept"),
                 row.get("yield"),
-                *figures(row),
+                *_figure_cells(row),
             ]
         )
         for model in report.get("models") or []:
@@ -1195,8 +1564,86 @@ def _material_type_rows(report: dict[str, Any]) -> list[list[Any]]:
                 if found.get("material_type") == code:
                     out.append(
                         [name, model.get("model"), None, None, None, None, None]
-                        + figures(found)
+                        + _figure_cells(found)
                     )
+    return out
+
+
+QUESTION_COLS = (
+    Col("No.", 6),
+    Col("Question id", 34),
+    Col("Kind", 22),
+    Col("Model", 30),
+    Col("Verdict alone", 12),
+    Col("Verdict with", 12),
+    Col("Outcome", 16),
+    Col("Web-sourced", 10),
+    Col("Overridden", 10),
+    Col("Question", 50, long=True),
+    Col("Right answer", 40, long=True),
+    Col("Article", 30, long=True),
+    Col("Article date", 12, fmt=DATE),
+    Col("Material type", 18),
+    Col("Article URL", 30),
+)
+
+
+def _web_sourced(alone: Any, with_: Any) -> str | None:
+    """Which arm's answer the judge found taken from the web."""
+    a, w = alone == run_view.WEB_SOURCED, with_ == run_view.WEB_SOURCED
+    return "both" if a and w else "alone" if a else "with" if w else None
+
+
+def _question_rows(
+    session: Session, payload: dict[str, Any], *, combined: bool = False
+) -> list[list[Any]]:
+    """One row per question and model: the counted verdicts side by side
+    (the aggregate's question index) and the question's texts. A combined
+    run's rows end with the member job the answers were counted from."""
+    index = [e for e in payload.get("questions") or [] if isinstance(e, dict)]
+    ids = [str(e.get("qa_id")) for e in index]
+    texts: dict[str, Sequence[Any]] = {}
+    if ids:
+        stmt = select(
+            QaPair.id,
+            QaPair.question,
+            QaPair.answer,
+            QaPair.document_title,
+            QaPair.meta[DATE_KEY].astext,
+            QaPair.meta[material.META].astext,
+            QaPair.meta[URL_KEY].astext,
+        ).where(QaPair.id.in_(ids))
+        texts = {row[0]: row[1:] for row in session.execute(stmt)}
+    order = [str(m.get("model")) for m in payload.get("models") or []]
+    out: list[list[Any]] = []
+    for entry in index:
+        qa = str(entry.get("qa_id"))
+        question, answer, title, day, code, url = texts.get(qa, (None,) * 6)
+        verdicts = _dict(entry.get("models"))
+        names = [m for m in order if m in verdicts]
+        names += sorted(m for m in verdicts if m not in order)
+        for model in names:
+            alone, with_, group, overridden = [*verdicts[model], None, None, None][:4]
+            row = [
+                entry.get("n"),
+                qa,
+                entry.get("generator"),
+                model,
+                alone,
+                with_,
+                OUTCOME_LABEL.get(group) if group else None,
+                _web_sourced(alone, with_),
+                bool(overridden),
+                question,
+                answer,
+                title or entry.get("title"),
+                day,
+                material.label(code) if code else None,
+                url,
+            ]
+            if combined:
+                row.append(_dict(entry.get("job_ids")).get(model))
+            out.append(row)
     return out
 
 
@@ -1228,6 +1675,57 @@ TIMING_COLS = (
 # --- the workbook -----------------------------------------------------------
 
 
+def _facts(
+    job: Job,
+    target: Target,
+    report: dict[str, Any],
+    counts: dict[str, int],
+    asked: int,
+    primary: str | None,
+) -> list[tuple[str, Any]]:
+    """The Summary's run facts."""
+    method = _dict(report.get("method"))
+    cost = _dict(_dict(job.params).get(job_params.COST))
+    seconds = _seconds(job.started_at, job.finished_at)
+    return [
+        ("Endpoint", target.endpoint or target.key),
+        ("Run", job.id),
+        ("Started (UTC)", job.started_at or job.created_at),
+        ("Finished (UTC)", job.finished_at),
+        ("Duration (min)", round(seconds / 60, 1) if seconds is not None else None),
+        ("Articles from (UTC)", _when(method.get("articles_from"))),
+        ("Articles to (UTC)", _when(method.get("articles_to"))),
+        ("Articles", _dict(report.get("run")).get("articles")),
+        ("Questions written", counts.get("written")),
+        ("Questions kept", counts.get("kept")),
+        ("Questions asked", asked),
+        ("Trick questions", _dict(report.get("funnel")).get("trick")),
+        ("Models", [m.get("model") for m in report.get("models") or []]),
+        ("Judges", _judges_text(report.get("judges"), primary)),
+        ("Cost (USD)", cost.get("total_usd")),
+        ("Exa search, in the cost (USD)", cost.get("exa_usd")),
+    ]
+
+
+def _figure_sheets(
+    wb: Workbook,
+    session: Session,
+    payload: dict[str, Any],
+    facts: Sequence[tuple[str, Any]],
+    *,
+    combined: bool = False,
+    members: Sequence[Sequence[Any]] = (),
+) -> None:
+    """Summary, (Members), By kind, Material types, Questions."""
+    _summary_sheet(wb, facts, MODEL_COLS, _model_rows(payload), FIGURES_NOTE)
+    if combined:
+        _sheet(wb, "Members", MEMBER_COLS, members)
+    _sheet(wb, "By kind", KIND_COLS, _kind_rows(payload))
+    _sheet(wb, "Material types", MATERIAL_COLS, _material_type_rows(payload))
+    cols = (*QUESTION_COLS, JOB_COL) if combined else QUESTION_COLS
+    _sheet(wb, "Questions", cols, _question_rows(session, payload, combined=combined))
+
+
 def write(
     session: Session,
     job: Job,
@@ -1241,7 +1739,7 @@ def write(
         _write_combined(session, job, target, out, configured=configured)
         return
     wb = Workbook(write_only=True)
-    report = run_view.report_part(session, job, configured=configured)
+    payload = run_view.aggregate(session, job, configured=configured)
     primary = primary_judge(session, job, configured=configured)
     # The figures' precedence, so "Counted" marks the verdict they count.
     judges = run_view.counting_judges(session, job, configured=configured)
@@ -1252,13 +1750,12 @@ def write(
     answers = _job_answers(session, job.id)
     asked_ids = list(dict.fromkeys(a.result.qa_id for a in answers))
 
-    _sheet(
-        wb,
-        "Run",
-        RUN_COLS,
-        _run_rows(session, job, target, report, counts, len(asked_ids)),
+    settings = _settings_rows(
+        session, job, target, payload, counts, len(asked_ids), primary
     )
-    _sheet(wb, "Material types", MATERIAL_COLS, _material_type_rows(report))
+    facts = _facts(job, target, payload, counts, len(asked_ids), primary)
+    _figure_sheets(wb, session, payload, facts)
+    del payload
 
     written = _ordered(row for row in pairs if row.job_id == job.id)
     kept = _kept(session, job, pairs, found, asked_ids)
@@ -1304,6 +1801,7 @@ def write(
         TIMING_COLS,
         _timing_rows(_dict((job.params or {}).get(job_params.TIMING))),
     )
+    _sheet(wb, "Settings", SETTINGS_COLS, settings)
     wb.save(out)
 
 
@@ -1378,9 +1876,9 @@ JOB_COL = Col("Job", 34)
 
 MEMBER_COLS = (
     JOB_COL,
-    Col("Created (UTC)", 20),
-    Col("Started (UTC)", 20),
-    Col("Finished (UTC)", 20),
+    Col("Created (UTC)", 20, fmt=DATETIME),
+    Col("Started (UTC)", 20, fmt=DATETIME),
+    Col("Finished (UTC)", 20, fmt=DATETIME),
     Col("Trigger", 10),
     Col("Window (days)", 9),
     Col("Articles", 9),
@@ -1391,63 +1889,109 @@ MEMBER_COLS = (
 )
 
 
-def _combined_run_rows(
-    job: Job, target: Target, report: dict[str, Any]
+def _combined_facts(
+    job: Job, target: Target, report: dict[str, Any], written: int
+) -> list[tuple[str, Any]]:
+    """The Summary's facts of a combined run."""
+    params = dict(job.params or {})
+    run = _dict(report.get("run"))
+    method = _dict(report.get("method"))
+    cost = _dict(report.get("cost"))
+    return [
+        ("Endpoint", target.endpoint or target.key),
+        ("Run", job.id),
+        ("Title", params.get(combined_view.TITLE)),
+        ("Period", params.get(combined_view.PERIOD)),
+        ("Member runs", len(report.get("members") or [])),
+        ("First started (UTC)", job.started_at),
+        ("Last finished (UTC)", job.finished_at),
+        ("Articles from (UTC)", _when(method.get("articles_from"))),
+        ("Articles to (UTC)", _when(method.get("articles_to"))),
+        ("Articles", run.get("articles")),
+        ("Questions written", written),
+        ("Questions asked", run.get("questions")),
+        ("Asked in more than one run", _dict(report.get("repeats")).get("questions")),
+        ("Trick questions", _dict(report.get("funnel")).get("trick")),
+        ("Models", [m.get("model") for m in report.get("models") or []]),
+        ("Judges", report.get("judges")),
+        ("Cost (USD)", cost.get("total_usd")),
+        ("Exa search, in the cost (USD)", cost.get("exa_usd")),
+    ]
+
+
+def _combined_settings_rows(
+    session: Session,
+    job: Job,
+    target: Target,
+    report: dict[str, Any],
+    ids: Sequence[str],
 ) -> list[list[Any]]:
+    """The Settings sheet of a combined run."""
     run = _dict(report.get("run"))
     method = _dict(report.get("method"))
     funnel = _dict(report.get("funnel"))
-    cost = _dict(report.get("cost"))
     timing = _dict(report.get("timing"))
     repeats = _dict(report.get("repeats"))
     params = dict(job.params or {})
-    rows: list[list[Any]] = [
-        ["Endpoint", target.endpoint or target.key],
-        ["Target", target.key],
-        ["Job", job.id],
-        ["Job kind", job.kind],
-        ["Title", params.get(combined_view.TITLE)],
-        ["Origin", params.get(combined_view.ORIGIN)],
-        ["Period", params.get(combined_view.PERIOD)],
-        ["Period start (UTC)", params.get(combined_view.PERIOD_START)],
-        ["Settings hash", params.get(job_params.SETTINGS_HASH)],
-        ["Members", len(report.get("members") or [])],
-        ["First started (UTC)", job.started_at],
-        ["Last finished (UTC)", job.finished_at],
-        ["Window from", method.get("articles_from")],
-        ["Window to", method.get("articles_to")],
-        ["Articles", run.get("articles")],
-        ["Articles dated", run.get("articles_dated")],
-        ["Articles published from", run.get("articles_first")],
-        ["Articles published to", run.get("articles_last")],
-        ["Articles new in these runs", run.get("articles_new")],
-        ["Questions in the figures", run.get("questions")],
-        ["Questions asked in more than one run", repeats.get("questions")],
-        ["Cost total (USD)", cost.get("total_usd")],
-    ]
-    for role, usd in _dict(cost.get("by_role")).items():
-        rows.append([f"Cost: {role} (USD)", usd])
-    rows.append([EXA_COST_ROW, cost.get("exa_usd")])
-    rows += [
-        ["Cost of all priced calls (USD)", cost.get("usd_calls")],
-        ["Key spend before (USD)", cost.get("spend_before")],
-        ["Key spend after (USD)", cost.get("spend_after")],
-        ["Key spend delta (USD)", cost.get("usd")],
-        ["Timing total (s)", timing.get("total_s")],
-        ["Judges", "\n".join(str(j) for j in report.get("judges") or [])],
-        ["Question writer", method.get("generator_model")],
-        ["Kinds", "\n".join(str(k) for k in method.get("kinds") or [])],
-        ["Profile", method.get("profile")],
-        ["Excerpts per question", method.get("context_docs")],
-        ["Challenge rounds", method.get("denial_rounds")],
-        ["Repeats", method.get("repeats")],
-    ]
-    for key, value in funnel.items():
-        rows.append([f"Funnel: {key}", value])
+    rows = _grouped(
+        "Run",
+        [
+            ("Endpoint", target.endpoint or target.key),
+            ("Target", target.key),
+            ("Job", job.id),
+            ("Job kind", job.kind),
+            ("Title", params.get(combined_view.TITLE)),
+            ("Origin", params.get(combined_view.ORIGIN)),
+            ("Period", params.get(combined_view.PERIOD)),
+            ("Period start (UTC)", _when(params.get(combined_view.PERIOD_START))),
+            ("Settings hash", params.get(job_params.SETTINGS_HASH)),
+            ("Members", len(report.get("members") or [])),
+            ("First started (UTC)", job.started_at),
+            ("Last finished (UTC)", job.finished_at),
+            ("Window from (UTC)", _when(method.get("articles_from"))),
+            ("Window to (UTC)", _when(method.get("articles_to"))),
+        ],
+    )
+    rows += _grouped(
+        "Articles",
+        [
+            ("Articles", run.get("articles")),
+            ("Dated", run.get("articles_dated")),
+            ("Published from", run.get("articles_first")),
+            ("Published to", run.get("articles_last")),
+            ("New in these runs", run.get("articles_new")),
+        ],
+    )
+    rows += _grouped(
+        "Questions",
+        [
+            ("Written", funnel.get("written")),
+            ("In the figures", run.get("questions")),
+            ("Asked in more than one run", repeats.get("questions")),
+            ("Trick questions", funnel.get("trick")),
+            ("Unchecked", funnel.get("unchecked")),
+            *(
+                (f"Removed: {reason}", n)
+                for reason, n in _dict(funnel.get("removed")).items()
+            ),
+        ],
+    )
+    rows += _cost_rows(_dict(report.get("cost")))
+    rows += _grouped("Timing", [("Total (s)", timing.get("total_s"))])
+    rows += _grouped(
+        "Models",
+        [
+            ("Tested models", _tested_models(session, ids)),
+            ("Judges", report.get("judges")),
+        ],
+    )
+    rows += _method_rows(method)
+    asked_again: list[tuple[str, Any]] = []
     for m in repeats.get("models") or []:
         for arm in run_view.ARMS:
             for key, value in _dict(m.get(arm)).items():
-                rows.append([f"Asked again: {m.get('model')} {arm} {key}", value])
+                asked_again.append((f"{m.get('model')} {arm} {key}", value))
+    rows += _grouped("Asked again", asked_again)
     return rows
 
 
@@ -1478,30 +2022,28 @@ def _write_combined(
     """The workbook of a combined run: its figures, its members, and every
     member's rows."""
     wb = Workbook(write_only=True)
-    report = run_view.report_part(session, job, configured=configured)
+    payload = run_view.aggregate(session, job, configured=configured)
     members = combined_view.member_jobs(session, job.id)
     ids = [m.id for m in members]
-    _sheet(
-        wb,
-        "Run",
-        RUN_COLS,
-        _combined_run_rows(job, target, report),
-    )
-    _sheet(
-        wb,
-        "Members",
-        MEMBER_COLS,
-        [_member_cells(m) for m in report.get("members") or []],
-    )
-    _sheet(wb, "Material types", MATERIAL_COLS, _material_type_rows(report))
-
     pairs = job_pairs(session, job.target, ids)
+    written = _ordered(row for row in pairs if row.job_id in set(ids))
+    settings = _combined_settings_rows(session, job, target, payload, ids)
+    timing = _dict(payload.get("timing"))
+    _figure_sheets(
+        wb,
+        session,
+        payload,
+        _combined_facts(job, target, payload, len(written)),
+        combined=True,
+        members=[_member_cells(m) for m in payload.get("members") or []],
+    )
+    del payload
+
     found = [(m.id, d) for m in members for d in job_decisions(pairs, m.id)]
     answers = {m.id: _job_answers(session, m.id) for m in members}
     asked_ids = list(
         dict.fromkeys(a.result.qa_id for rows in answers.values() for a in rows)
     )
-    written = _ordered(row for row in pairs if row.job_id in set(ids))
     kept = _ordered(
         session.scalars(select(QaPair).where(QaPair.id.in_(set(asked_ids))))
     )
@@ -1558,5 +2100,6 @@ def _write_combined(
     _sheet(wb, "Judging", (JOB_COL, *JUDGING_COLS), judging)
     del answer_rows, judging, answers, groups_of
 
-    _sheet(wb, "Timing", TIMING_COLS, _timing_rows(_dict(report.get("timing"))))
+    _sheet(wb, "Timing", TIMING_COLS, _timing_rows(timing))
+    _sheet(wb, "Settings", SETTINGS_COLS, settings)
     wb.save(out)

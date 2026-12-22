@@ -18,7 +18,7 @@
           @update:model-value="(v) => (form.webCheckModel = asString(v))"
         />
         <span class="text-xs text-muted-foreground">
-          Answers each question using its own web search.
+          Answers each question with web search, set in Web search.
         </span>
       </div>
       <div class="flex flex-[0_1_300px] flex-col gap-1">
@@ -58,14 +58,7 @@
       </div>
     </div>
 
-    <template #advanced>
-      <SettingRow
-        label="Web check search engine"
-        tip="Exa via OpenRouter works with OpenRouter models. Exa API (direct) is called by the benchmark, works with any model and keeps every query and page found."
-        for-id="bm-check-engine"
-      >
-        <ChoiceSelect id="bm-check-engine" v-model="form.webCheckEngine" :choices="engines" />
-      </SettingRow>
+    <template v-if="form.webCheckModel" #advanced>
       <SettingRow
         label="More web check models"
         tip="Each one also tries every question with its own search; a question any of them answers is removed. Each model adds its own cost per question. Not a model you test: it would remove exactly what that model knows."
@@ -116,25 +109,13 @@ import NumberInput from './NumberInput.vue'
 import SettingRow from './SettingRow.vue'
 import SetupStep from './SetupStep.vue'
 import { asList, asString } from './models'
-import { computed } from 'vue'
-import type { BenchmarkCapabilities } from '@/api/types'
-import {
-  MANUAL_PRIORITIES,
-  WEB_CHECK_ENGINES,
-  WEB_DISAGREEMENTS,
-  engineChoices,
-  type SetupForm,
-} from './setupForm'
+import { MANUAL_PRIORITIES, WEB_DISAGREEMENTS, type SetupForm } from './setupForm'
 
-const props = defineProps<{
+defineProps<{
   connectionId: string
   /** Placeholder of an empty judge picker: Judge 1 stands in. */
   judgeOneLabel: string
-  /** What the benchmark offers: the Exa API engine only with its key. */
-  capabilities?: BenchmarkCapabilities | null
 }>()
 
 const form = defineModel<SetupForm>('form', { required: true })
-
-const engines = computed(() => engineChoices(WEB_CHECK_ENGINES, props.capabilities))
 </script>

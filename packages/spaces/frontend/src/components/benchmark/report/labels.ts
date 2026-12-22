@@ -107,6 +107,9 @@ export function regradeText(r: { answers: number; changed: number } | null | und
   return r && r.answers ? `Re-graded ${r.answers}, ${r.changed} changed` : null
 }
 
+export const LIKELY_TIP =
+  'With this many questions, the true lift likely lies in this range (95%). Only questions graded both on its own and with your data count.'
+
 export const REGRADE_TIP =
   'Answers the old refusal rule marked as “refused” without a judge, graded again by the judge. The old verdict is kept in the record.'
 
