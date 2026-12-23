@@ -102,7 +102,11 @@ const strayContext = computed(() => {
           Search queries not kept
         </p>
       </Hint>
-      <SearchQueries v-if="arm.searchQueries?.length" :queries="arm.searchQueries" />
+      <SearchQueries
+        v-if="arm.searchQueries?.length"
+        :queries="arm.searchQueries"
+        :limit-reached="arm.searchLimitReached"
+      />
     </Exchange>
 
     <RetrievedChunks v-if="arm.retrieval" :retrieval="arm.retrieval" />

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from syft_benchmark.config import Settings, SpaceConfig
+from syft_benchmark.config import Settings, SpaceConfig, StatusReason
 from syft_benchmark.generation import pipeline
 from syft_benchmark.generation.generators import GENERATORS
 from syft_benchmark.generation.pair import Dropped, Pair
@@ -431,3 +431,37 @@ def test_units_that_write_nothing_stop_on_the_failure_streak(
     assert len(read) == 3
     assert report.kinds["qa"].stopped == pipeline.FAILURE_STREAK
     assert any("in a row wrote nothing" in note for note in report.notes)
+
+
+@pytest.mark.needs_db
+def test_questions_rejected_as_written_count_against_the_cap(
+    clean: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each unit writes two, one rejected as written and stored rejected: a cap
+    of four is spent on two units, four questions stored (The Atlantic, 22.12:
+    92 stored for an article capped at 40, half rejected by the quality check)."""
+    read = _stub_generation(monkeypatch, _documents(1, 10), per_unit=2)
+
+    def reject_one(
+        pairs: list[Pair], _document: str
+    ) -> tuple[list[Pair], list[pipeline._Rejected]]:
+        refused = [
+            pipeline._Rejected(
+                pair, pipeline.WRONG_LANGUAGE, StatusReason.WRONG_LANGUAGE, "x"
+            )
+            for pair in pairs[1:]
+        ]
+        return pairs[:1], refused
+
+    monkeypatch.setattr(pipeline, "_drop_wrong_language", reject_one)
+    report = pipeline.generate_for_space(
+        _space(),
+        generators=("qa",),
+        settings=_settings(
+            chunks_per_run=50, max_questions_per_article=4, concurrency=1
+        ),
+    )
+    assert len(read) == 2
+    assert report.by_generator == {"qa": 2}
+    assert report.rejected_as_written == 2
+    assert report.kinds["qa"].stopped == pipeline.ARTICLE_CAP

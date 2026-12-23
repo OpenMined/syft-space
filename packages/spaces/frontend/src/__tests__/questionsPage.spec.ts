@@ -457,13 +457,89 @@ describe('QuestionsPage', () => {
     const [first, second] = withData.findAll('[data-testid="search-query"]')
     expect(first!.text()).toContain('Search 1: “budget vote” · 2 results')
     expect(second!.text()).toContain('Search 2: “budget vote date”')
-    expect(second!.text()).toContain('No pages found.')
+    expect(second!.text()).toContain('No results.')
     const [excerpt, page] = first!.findAll('[data-testid="search-page"]')
     expect(excerpt!.find('a').exists()).toBe(false)
     expect(excerpt!.text()).toContain('Budget passes')
     expect(excerpt!.find('[data-testid="search-page-archive"]').exists()).toBe(true)
     expect(page!.get('a').attributes('href')).toBe('https://web.example/budget')
     expect(page!.find('[data-testid="search-page-archive"]').exists()).toBe(false)
+  })
+
+  it('lists the queries open and marks the article, its file, the limit and cut text', async () => {
+    const report = fakeReport()
+    report.loadQuestion.mockImplementation(async (_job: string, qaId: string) => {
+      const base = questionDetail(qaId)
+      return {
+        ...base,
+        arms: {
+          alone: base.arms.alone,
+          with: {
+            ...base.arms.with!,
+            search_engine: 'exa_api',
+            searches: 3,
+            search_limit_reached: true,
+            search_queries: [
+              {
+                query: 'budget vote',
+                results: [
+                  {
+                    url: 'https://web.example/budget',
+                    title: 'Budget news',
+                    text: 'Snippet',
+                    origin: 'web',
+                    is_article: false,
+                    text_truncated: true,
+                  },
+                ],
+              },
+              {
+                query: 'budget vote parliament',
+                results: [
+                  {
+                    url: '',
+                    title: 'Budget passes',
+                    text: 'Excerpt',
+                    origin: 'corpus',
+                    is_article: true,
+                    file_name: '2026/12/budget-passes.md',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }
+    })
+    const { wrapper } = await mountPage(report)
+    await wrapper.get('[data-testid="question-row"] button').trigger('click')
+    await flushPromises()
+
+    const block = wrapper.get('[data-testid="answer-ctx"] [data-testid="search-queries"]')
+    // The queries are in view: the block itself is not folded.
+    expect(block.element.tagName).toBe('DIV')
+    expect(block.element.closest('details')).toBeNull()
+    const [first, second] = block.findAll('[data-testid="search-query"]')
+    expect(first!.get('p').element.closest('details')).toBeNull()
+    expect(first!.text()).not.toContain('found the article')
+    expect(second!.get('p').text()).toContain(
+      'Search 2: “budget vote parliament” · 1 result · found the article',
+    )
+    // Each search's results stay folded.
+    expect(second!.get('[data-testid="search-page"]').element.closest('details')).not.toBeNull()
+
+    const excerpt = second!.get('[data-testid="search-page"]')
+    expect(excerpt.get('[data-testid="search-page-article"]').text()).toBe('the article')
+    expect(excerpt.get('[data-testid="search-page-file"]').text()).toBe('2026/12/budget-passes.md')
+    expect(excerpt.find('[data-testid="search-page-cut"]').exists()).toBe(false)
+    const page = first!.get('[data-testid="search-page"]')
+    expect(page.find('[data-testid="search-page-article"]').exists()).toBe(false)
+    expect(page.find('[data-testid="search-page-file"]').exists()).toBe(false)
+    expect(page.get('[data-testid="search-page-cut"]').text()).toBe('…cut')
+
+    const limit = block.get('[data-testid="search-limit-reached"]')
+    expect(limit.text()).toBe('Search limit reached')
+    expect(await hintText(limit)).toContain('told to answer')
   })
 
   it('flags an answer and a citation on a reprint of the publisher', async () => {

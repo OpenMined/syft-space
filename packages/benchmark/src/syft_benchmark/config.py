@@ -80,6 +80,19 @@ class ContextSource(StrEnum):
     ENDPOINT_ANSWER = "endpoint_answer"  # the endpoint finished answer
     ENDPOINT_BOTH = "endpoint_both"  # both, as the endpoint handed them over
     ORACLE_CHUNK = "oracle_chunk"  # the source chunk: the ceiling, no retrieval
+    # Both arms get one prompt and the question alone; the model's web_search
+    # tool returns Exa pages in arm A, the endpoint's fragments first and then
+    # Exa pages in arm C, unlabelled. The arms differ only by what the tool
+    # returns. Needs the Exa API engine and web search in both arms.
+    SEARCH_TOOL = "search_tool"
+
+
+# search_tool asks the endpoint for this many times context_docs chunks per
+# search the answer may make (fragments of one article are merged into one
+# result, so a search can use more chunks than it shows), at most
+# SEARCH_TOOL_MAX_CHUNKS.
+SEARCH_TOOL_DEPTH = 2
+SEARCH_TOOL_MAX_CHUNKS = 30
 
 
 class ExpectedBehavior(StrEnum):
@@ -228,6 +241,17 @@ class WebCheckEngine(StrEnum):
     NATIVE = "native"
     PLUGIN = "plugin"
     EXA = "exa"
+
+
+class ExaContent(StrEnum):
+    """What the Exa API engine shows the model of each page found.
+
+    ``HIGHLIGHTS`` is the excerpts Exa selects for the search query (what
+    OpenRouter's own Exa search shows), ``TEXT`` the head of the page text.
+    """
+
+    HIGHLIGHTS = "highlights"
+    TEXT = "text"
 
 
 class JudgeReasoningEffort(StrEnum):
@@ -731,7 +755,10 @@ class Settings(BaseSettings):
         default=5,
         ge=1,
         le=20,
-        description="Results per search, for the Exa engine",
+        description=(
+            "Exa results per search; with context_source search_tool, in both "
+            "arms, arm C's endpoint fragments come on top of them"
+        ),
     )
     web_search_max_calls: int = Field(
         default=1,
@@ -769,13 +796,29 @@ class Settings(BaseSettings):
             "The Exa API address; its host must be in external_hosts like a " "model's"
         ),
     )
+    exa_content: ExaContent = Field(
+        default=ExaContent.HIGHLIGHTS,
+        description=(
+            "What the model is shown of each Exa result: highlights (excerpts "
+            "Exa selects for the search query) or text (the head of the page)"
+        ),
+    )
+    exa_highlights_max_characters: int = Field(
+        default=2000,
+        ge=200,
+        le=20000,
+        description=(
+            "Highlight characters per Exa result with exa_content highlights: "
+            "what the model is shown and what is kept"
+        ),
+    )
     exa_max_characters: int = Field(
         default=2000,
         ge=200,
         le=20000,
         description=(
-            "Page text per Exa result, in characters: what the model is shown "
-            "and what is kept"
+            "Page text per Exa result with exa_content text, in characters: "
+            "what the model is shown and what is kept"
         ),
     )
 
@@ -793,13 +836,16 @@ class Settings(BaseSettings):
             "foreign conclusion"
         ),
     )
-    # Equal to retrieval_top_k: a chunk found past context_docs counts as found,
-    # yet the model never saw it.
+    # Equal to retrieval_top_k; below it a chunk found past context_docs counts
+    # as found (retrieval_hit) but not shown (retrieval_shown).
     context_docs: int = Field(
         default=5,
         ge=1,
         le=20,
-        description="How many top chunks found to put into the arm C prompt",
+        description=(
+            "How many top chunks found to put into the arm C prompt; with "
+            "search_tool, the most endpoint fragments one search returns"
+        ),
     )
     fragment_max_chars: int = Field(
         default=2000,
@@ -810,12 +856,17 @@ class Settings(BaseSettings):
             "assembled: it decides what the model sees, not only what is kept"
         ),
     )
-
     # --- The request to the endpoint. The similarity threshold is an axis of
     # the measurement: at zero the endpoint returns top-k for any question,
     # including one whose answer is not in the corpus.
     retrieval_top_k: int = Field(
-        default=5, ge=1, le=50, description="How many chunks to ask the endpoint for"
+        default=5,
+        ge=1,
+        le=50,
+        description=(
+            "How many chunks to ask the endpoint for; search_tool asks twice "
+            "context_docs per search allowed instead, at most 30"
+        ),
     )
     similarity_threshold: float = Field(
         default=0.0, ge=0.0, le=1.0, description="The similarity threshold in retrieval"
@@ -1257,6 +1308,18 @@ class Settings(BaseSettings):
         """Whether the exa search engine can be used: its key is set."""
         return bool(self.exa_api_key.strip())
 
+    def chunks_asked(self) -> int:
+        """Chunks asked of the endpoint per search. search_tool asks twice
+        context_docs for every search the answer may make, at most
+        SEARCH_TOOL_MAX_CHUNKS, so a later search still finds fragments not
+        shown yet; every other source asks retrieval_top_k."""
+        if self.context_source == ContextSource.SEARCH_TOOL:
+            calls = max(1, self.web_search_max_calls)
+            return min(
+                SEARCH_TOOL_DEPTH * self.context_docs * calls, SEARCH_TOOL_MAX_CHUNKS
+            )
+        return self.retrieval_top_k
+
     def search_exclusions(self) -> list[str]:
         """What the tested models' and the web check's searches leave out:
         the excluded domains and the publisher's mirrors."""
@@ -1299,7 +1362,7 @@ class Settings(BaseSettings):
                 "profile": self.methodology_profile,
                 # A run over a slice and one over the whole set must not be added up.
                 "question_set": str(self.question_set) if self.question_set else "",
-                "retrieval_top_k": self.retrieval_top_k,
+                "retrieval_top_k": self.chunks_asked(),
                 "similarity_threshold": self.similarity_threshold,
                 "context_source": self.context_source.value,
                 "context_docs": self.context_docs,
@@ -1327,8 +1390,18 @@ class Settings(BaseSettings):
                 "judge_reasoning_effort": self.judge_reasoning_effort.value,
             }
             | (
-                # How much page text the Exa API returned; only where it searched.
-                {"exa_max_characters": self.exa_max_characters}
+                # What of each page the Exa API returned; only where it searched.
+                # The page head keeps its old key alone, so its hash is unchanged.
+                (
+                    {
+                        "exa_content": self.exa_content.value,
+                        "exa_highlights_max_characters": (
+                            self.exa_highlights_max_characters
+                        ),
+                    }
+                    if self.exa_content is ExaContent.HIGHLIGHTS
+                    else {"exa_max_characters": self.exa_max_characters}
+                )
                 if WebSearchEngine.EXA
                 in (self.web_search_engine, self.web_check_engine)
                 else {}

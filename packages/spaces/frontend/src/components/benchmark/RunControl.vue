@@ -205,6 +205,7 @@ import {
   runProblemsOf,
   runSummary,
   sameRequest,
+  searchToolProblemsOf,
   storedRequest,
 } from '@/components/benchmark/setup/setupForm'
 import type { JudgeSlot, SetupForm } from '@/components/benchmark/setup/setupForm'
@@ -315,6 +316,7 @@ const problems = computed(() =>
     ? [
         ...problemsOf(form.value, kinds.value),
         ...exaProblemsOf(form.value, target.value?.capabilities),
+        ...searchToolProblemsOf(form.value),
       ]
     : [],
 )

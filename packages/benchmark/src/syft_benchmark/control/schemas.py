@@ -120,8 +120,20 @@ def _model_name(value: str) -> str:
     return name
 
 
+# Instrument fields since removed: a stored target that still has one is read
+# without it rather than refused, or its owner could not open the form.
+RETIRED_INSTRUMENT_FIELDS = frozenset({"search_tool_max_results"})
+
+
 class Instrument(Layer):
     """What we measure with. One per space, not overridden on a single node."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired(cls, data: Any) -> Any:
+        if isinstance(data, dict) and RETIRED_INSTRUMENT_FIELDS & data.keys():
+            return {k: v for k, v in data.items() if k not in RETIRED_INSTRUMENT_FIELDS}
+        return data
 
     # --- What we run
     arms: list[ContextMode] | None = Field(
@@ -139,7 +151,12 @@ class Instrument(Layer):
     monte_carlo_trials: int | None = Field(default=None, ge=1, le=20)
 
     context_source: ContextSource | None = Field(
-        default=None, description="What to mix into the question in arm C"
+        default=None,
+        description=(
+            "What to mix into the question in arm C; search_tool — the "
+            "question alone in both arms, the endpoint's fragments returned "
+            "by the model's web_search tool in arm C (needs the exa engine)"
+        ),
     )
     context_docs: int | None = Field(default=None, ge=1, le=20)
     fragment_max_chars: int | None = Field(
@@ -253,7 +270,10 @@ class Instrument(Layer):
         default=None,
         ge=1,
         le=20,
-        description="Results per search, for the Exa engine",
+        description=(
+            "Exa results per search; with context_source search_tool, in both "
+            "arms, arm C's endpoint fragments come on top of them"
+        ),
     )
     web_search_max_calls: int | None = Field(
         default=None,
@@ -1110,8 +1130,14 @@ class ResultResponse(BaseModel):
     web_search_queries: list[dict[str, Any]] | None = Field(
         default=None,
         description="The Exa API engine's queries, each with the pages found "
-        "(url, title, published_date, text); only with `prompts=true`, null "
-        "for another engine",
+        "(url, title, published_date, text up to 8000 characters with "
+        "text_truncated, origin, is_article, file_name for an archive "
+        "excerpt); only with `prompts=true`, null for another engine",
+    )
+    search_limit_reached: bool | None = Field(
+        default=None,
+        description="Exa API engine only: the answer spent its searches and "
+        "the model was told to answer without more; null for another engine",
     )
 
 

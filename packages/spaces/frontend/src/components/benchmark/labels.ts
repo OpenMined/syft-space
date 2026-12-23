@@ -38,6 +38,7 @@ const SETTING_LABEL: Record<string, string> = {
   consistency_floor: 'Lowest repeat consistency to trust a result',
   context_docs: 'Excerpts sent with each question',
   context_source: 'Where excerpts come from',
+  search_tool_max_results: 'Results per search with excerpts in web search',
   control_max_share: 'Control share, at most',
   denial_rounds: 'Challenge rounds',
   disabled_generators: 'Kinds of questions left out',

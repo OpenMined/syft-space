@@ -317,6 +317,7 @@
                 <SearchQueries
                   v-if="armOf(detail, arm)?.search_queries?.length"
                   :queries="armOf(detail, arm)!.search_queries!"
+                  :limit-reached="armOf(detail, arm)?.search_limit_reached"
                 />
               </span>
             </div>

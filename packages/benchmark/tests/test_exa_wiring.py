@@ -21,8 +21,13 @@ from syft_benchmark.llm.roles import EXA_KEY_MISSING, Provider, web_search_for
 from syft_benchmark.llm.web_search import search_limit_reached_of
 from syft_benchmark.report import export_xlsx, run_questions
 from syft_benchmark.report.combined_view import combined_cost
-from syft_benchmark.report.search_pages import finds_article, found_pages, queries_text
-from syft_benchmark.runs.result_views import _call_of
+from syft_benchmark.report.search_pages import (
+    VIEW_TEXT_CHARS,
+    finds_article,
+    found_pages,
+    queries_text,
+)
+from syft_benchmark.runs.result_views import _call_of, _queries_of
 
 # A model the catalogue cannot search with: a local one.
 LOCAL = "llama3.2:3b"
@@ -151,6 +156,9 @@ def test_a_found_page_that_is_the_article_is_flagged() -> None:
 def test_the_queries_read_as_lines() -> None:
     text = queries_text(QUERIES)
     assert "? story one" in text
+    assert "[article]" not in text
+    marked = queries_text(QUERIES, article_url=ARTICLE)
+    assert "  [article] https://example.com/news/story-1 Story one" in marked
     assert "https://other.example/a Other" in text
     assert "The full text of the article." in text
     assert "? story one follow-up" in text
@@ -224,8 +232,34 @@ def test_the_question_detail_keeps_each_search_s_results() -> None:
         "title": "Other",
         "published_date": None,
         "text": "Something else.",
+        "text_truncated": False,
+        "is_article": False,
     }
+    # The article's own page is marked: the search that found it is visible.
+    assert first["results"][0]["is_article"] is True
     assert second == {"query": "story one follow-up", "results": []}
+
+
+def test_the_question_detail_keeps_the_text_the_model_saw() -> None:
+    long = "x" * 4000
+    audit = _exa_audit()
+    audit["call"]["web_search_queries"] = [
+        {
+            "query": "q",
+            "results": [
+                {"url": "https://a.example/1", "title": "A", "text": long},
+                {"url": "https://a.example/2", "title": "B", "text": long * 3},
+            ],
+        }
+    ]
+    arm = run_questions._arm([_row(audit)], "alone", ["judge"], ARTICLE)
+
+    assert arm is not None
+    whole, cut = arm["search_queries"][0]["results"]
+    # Up to the view cap the text is whole; past it cut, and said so.
+    assert (whole["text"], whole["text_truncated"]) == (long, False)
+    assert len(cut["text"]) == VIEW_TEXT_CHARS
+    assert cut["text_truncated"] is True
 
 
 @pytest.mark.parametrize(
@@ -258,6 +292,18 @@ def test_the_search_limit_reached_is_read_from_the_call(
     arm = run_questions._arm([_row(audit)], "alone", ["judge"], ARTICLE)
     assert arm is not None
     assert arm["search_limit_reached"] is reached
+
+
+def test_the_result_detail_marks_the_article_and_the_limit() -> None:
+    pair = SimpleNamespace(meta={"article_url": ARTICLE})
+    audit = _exa_audit()
+    audit["call"]["web_search_max_calls"] = 2
+
+    queries = _queries_of(audit, pair)  # type: ignore[arg-type]
+
+    assert queries is not None
+    assert [p["is_article"] for p in queries[0]["results"]] == [True, False]
+    assert _queries_of({"call": {"web_search": "plugin"}}, None) is None
 
 
 def test_an_answer_of_another_engine_has_no_queries() -> None:

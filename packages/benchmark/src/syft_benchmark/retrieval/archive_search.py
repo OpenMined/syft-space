@@ -10,7 +10,7 @@ What the benchmark can read, and nothing it would have to guess:
     the lexical branch (``lexical_rank``); a vector-only one does not. Read
     from the chunks each answer recorded (``runs/endpoint.py``);
   * **chunks asked for and put into the prompt** — the benchmark's own
-    ``retrieval_top_k`` and ``context_docs``.
+    ``Settings.chunks_asked()`` and ``context_docs``.
 
 The chunk size is not exposed by the Space: neither the collection nor the
 search results carry it.
@@ -54,7 +54,7 @@ def snapshot(settings: Settings, embedding_model: str | None) -> dict[str, Any]:
     return {
         ARCHIVE_SEARCH: {
             "embedding_model": embedding_model,
-            "chunks_asked": settings.retrieval_top_k,
+            "chunks_asked": settings.chunks_asked(),
             "chunks_in_prompt": settings.context_docs,
             "chunk_max_chars": settings.fragment_max_chars,
         }

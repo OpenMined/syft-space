@@ -94,6 +94,18 @@ export const WEB_ENGINES: Choice[] = [
   { value: EXA_API, label: 'Exa API (direct)' },
 ]
 
+/** The context source that hands the archive to the model through its search tool. */
+export const SEARCH_TOOL = 'search_tool'
+
+/** The context source that sends the excerpts with the question. */
+const EXCERPTS = 'endpoint_fragments'
+
+/** How the model gets the archive in the "with your data" mode. */
+export const CONTEXT_SOURCES: Choice[] = [
+  { value: EXCERPTS, label: 'Excerpts sent with the question' },
+  { value: SEARCH_TOOL, label: 'Excerpts returned by its web search' },
+]
+
 /** The web check names its engine: no "auto". */
 export const WEB_CHECK_ENGINES: Choice[] = [
   { value: 'plugin', label: 'Exa via OpenRouter' },
@@ -156,7 +168,6 @@ const MAX_JUDGES = 3
 /** Settings the page does not show; every save keeps them at these values. */
 const FIXED_INSTRUMENT: BenchmarkInstrumentLayer = {
   arms: ['closed_book', 'model_with_context'],
-  context_source: 'endpoint_fragments',
   methodology_profile: 'demosyft',
   audit_log: true,
 }
@@ -268,6 +279,8 @@ export interface SetupForm {
   /** The web check's search engine. */
   webCheckEngine: string
   webMaxResults: number
+  /** One of CONTEXT_SOURCES. */
+  contextSource: string
   /** 0 means the provider's own limit. */
   webMaxSearches: number
   /** Comma-separated domains kept out of search. */
@@ -432,6 +445,7 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
   const checkEngine = str(instrument, 'web_check_engine', BENCH_DEFAULTS.web_check_engine)
   const priority = str(instrument, 'manual_status_priority')
   const reasoning = str(instrument, 'judge_reasoning_effort', BENCH_DEFAULTS.judge_reasoning_effort)
+  const contextSource = str(instrument, 'context_source', EXCERPTS)
   const judgeTemperature = instrument.judge_temperature
 
   return {
@@ -480,6 +494,10 @@ export function formFromTarget(target: BenchmarkTarget, kinds: string[]): SetupF
       ? checkEngine
       : BENCH_DEFAULTS.web_check_engine,
     webMaxResults: num(instrument, 'web_search_max_results'),
+    // Only the two offered here; anything else is shown, and saved, as excerpts.
+    contextSource: CONTEXT_SOURCES.some((c) => c.value === contextSource)
+      ? contextSource
+      : EXCERPTS,
     webMaxSearches: num(instrument, 'web_search_max_calls'),
     webExcludedDomains: strings(instrument, 'web_search_excluded_domains').join(', '),
     webMirrorDomains: strings(instrument, 'web_check_mirror_domains').join(', '),
@@ -546,6 +564,21 @@ export function problemsOf(form: SetupForm, kinds: string[]): string[] {
     problems.push('Repeat settings must be numbers separated by commas.')
   }
   if (!(form.writeAtMost >= 1)) problems.push('Write at most needs a number of 1 or more.')
+  return problems
+}
+
+/** Why the search tool can't run with these settings; empty when it can. */
+export function searchToolProblemsOf(
+  form: Pick<SetupForm, 'contextSource' | 'webEngine' | 'webAlone' | 'webWithData'>,
+): string[] {
+  if (form.contextSource !== SEARCH_TOOL) return []
+  const problems: string[] = []
+  if (form.webEngine !== EXA_API) {
+    problems.push('Excerpts returned by web search need the Exa API (direct) search engine.')
+  }
+  if (!(form.webAlone && form.webWithData)) {
+    problems.push('Excerpts returned by web search need web search on in both modes.')
+  }
   return problems
 }
 
@@ -726,6 +759,10 @@ export function buildRequest(
       WEB_SEARCHES_MAX,
       Math.max(0, Math.round(finite(form.webMaxSearches, num(effInstr, 'web_search_max_calls')))),
     ),
+  )
+  i(
+    'context_source',
+    CONTEXT_SOURCES.some((c) => c.value === form.contextSource) ? form.contextSource : EXCERPTS,
   )
   i('web_search_excluded_domains', parseDomainList(form.webExcludedDomains))
   i('web_check_mirror_domains', parseDomainList(form.webMirrorDomains))

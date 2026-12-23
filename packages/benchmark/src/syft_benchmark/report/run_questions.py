@@ -39,7 +39,7 @@ from syft_benchmark.report.counted import (
 )
 from syft_benchmark.report.job_params import SETTINGS_SNAPSHOT
 from syft_benchmark.report.run_view import ALONE, ARM_OF, GROUPS, WITH
-from syft_benchmark.report.search_pages import finds_article, queries_in, queries_of
+from syft_benchmark.report.search_pages import finds_article, queries_in, queries_view
 from syft_benchmark.retrieval.answer_hit import answer_shown, holds_answer
 from syft_benchmark.retrieval.arm_c import shown_of
 from syft_benchmark.runs.result_views import behavior_of, names_fact_of
@@ -300,10 +300,6 @@ def _repeats(extra: Any) -> dict[str, Any] | None:
     }
 
 
-# A found page's text in the questions list; the result's detail has it whole.
-QUERY_TEXT_CHARS = 1000
-
-
 def _arm(
     rows: list[tuple[Result, Run]],
     arm: str,
@@ -367,9 +363,11 @@ def _arm(
         # cited or not; None — another engine, or the address is unknown.
         "found_article": finds_article(queries_in(audit), article_url),
         # The Exa API engine only: every query and the pages it found, each
-        # page's text cut; None — another engine.
+        # page's text as the model saw it (``queries_view``: cut past a
+        # generous cap and flagged, the question's article marked, an archive
+        # excerpt's file named); None — another engine.
         "search_queries": (
-            queries_of(found, QUERY_TEXT_CHARS)
+            queries_view(found, article_url)
             if (found := queries_in(audit)) is not None
             else None
         ),

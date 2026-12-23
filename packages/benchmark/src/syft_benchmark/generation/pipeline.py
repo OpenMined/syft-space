@@ -208,6 +208,9 @@ class GenerationReport:
     space: str
     units_seen: int = 0
     pairs_made: int = 0
+    # Items rejected as written (quality, entity, repeat and language checks)
+    # and stored rejected: outside ``pairs_made``, inside the article's cap.
+    rejected_as_written: int = 0
     duplicates: int = 0
     failures: int = 0
     # The text of one failed generator call, whichever came first: the count
@@ -562,7 +565,8 @@ def _store(
         if stats is not None:
             stats.written += 1
     for item in rejected:
-        one(item.pair, item)
+        if one(item.pair, item) is not None:
+            report.rejected_as_written += 1
     return written
 
 
@@ -1298,7 +1302,8 @@ class _Build:
         # The stored questions new ones are compared with for repeated facts.
         self.ledger = repeats.Ledger(space.key, cohort, conf)
         # Questions taken from each article against its cap (``article_cap``):
-        # those written, plus the share of every unit in flight. A unit's share
+        # those stored (rejected as written too), plus the share of every unit
+        # in flight. A unit's share
         # is held while it runs, so parallel units cannot overshoot, and what
         # it did not write is given back when it settles (``_give_back``).
         self.asked: dict[str, int] = {}
@@ -1317,7 +1322,8 @@ class _Build:
 
     def _give_back(self, unit: _Unit, written: int) -> None:
         """Settle a unit's share of its article's cap: what it was asked for
-        is replaced by what it wrote (nothing, for a failed call)."""
+        is replaced by the questions it stored, rejected ones included
+        (nothing, for a failed call)."""
         queue, doc, _, keys = unit
         if doc.doc_id in self.asked:
             share = queue.per_unit * len(keys)
@@ -1499,6 +1505,7 @@ class _Build:
             keep({key: [] for key in keys}, error=outcome.error)
             return
         before = report.pairs_made
+        before_rejected = report.rejected_as_written
         unit_id = chunk.chunk_id if chunk is not None else doc.doc_id
         shown = chunk.chunk_id[:10] if chunk is not None else doc.title[:24]
         stored_as = unit_id if chunk is not None else f"doc:{doc.doc_id}"
@@ -1544,9 +1551,13 @@ class _Build:
                 for row in rows:
                     self._check_pool.submit(_checked, self.screening, row)
         keep({key: drafts for key, drafts in lost.items() if drafts})
-        # The article's cap counts the questions written, not those asked
-        # for: drafts dropped as written leave room for other units.
-        self._give_back(unit, report.pairs_made - before)
+        # The article's cap counts every question stored, the ones rejected as
+        # written included; only drafts never stored (over a kind's budget,
+        # duplicates, unparsed) leave room for other units.
+        stored = (report.pairs_made - before) + (
+            report.rejected_as_written - before_rejected
+        )
+        self._give_back(unit, stored)
         _mark_processed(
             self.space.key,
             queue.marker,

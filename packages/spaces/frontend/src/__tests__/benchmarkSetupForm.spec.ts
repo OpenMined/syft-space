@@ -26,6 +26,7 @@ import {
   runProblemsOf,
   runSummary,
   sameRequest,
+  searchToolProblemsOf,
   storedRequest,
   toPercent,
   WEB_CHECK_ENGINES,
@@ -823,5 +824,36 @@ describe('combine automatically', () => {
     expect(buildRequest(target, form, KEYS).combine_periods).toEqual(['1h', '12h'])
     form.combinePeriods = []
     expect(buildRequest(target, form, KEYS).combine_periods).toEqual([])
+  })
+})
+
+describe('excerpts returned by web search', () => {
+  it('reads and writes the context source, only the two offered', () => {
+    const target = makeTarget()
+    const form = formFromTarget(target, KEYS)
+    expect(form.contextSource).toBe('endpoint_fragments')
+    form.contextSource = 'search_tool'
+    const sent = buildRequest(target, form, KEYS).instrument!
+    expect(sent.context_source).toBe('search_tool')
+    expect(sent).not.toHaveProperty('search_tool_max_results')
+    const saved = makeTarget({ instrument: { context_source: 'search_tool' } })
+    expect(formFromTarget(saved, KEYS).contextSource).toBe('search_tool')
+    const other = makeTarget({ instrument: { context_source: 'oracle_chunk' } })
+    const shown = formFromTarget(other, KEYS)
+    expect(shown.contextSource).toBe('endpoint_fragments')
+    expect(buildRequest(other, shown, KEYS).instrument!.context_source).toBe('endpoint_fragments')
+  })
+
+  it('needs the Exa API engine and web search in both modes', () => {
+    const form = formFromTarget(makeTarget(), KEYS)
+    expect(searchToolProblemsOf(form)).toEqual([])
+    form.contextSource = 'search_tool'
+    expect(searchToolProblemsOf(form)).toHaveLength(1)
+    form.webEngine = 'exa'
+    expect(searchToolProblemsOf(form)).toEqual([])
+    form.webAlone = false
+    expect(searchToolProblemsOf(form)).toEqual([
+      'Excerpts returned by web search need web search on in both modes.',
+    ])
   })
 })

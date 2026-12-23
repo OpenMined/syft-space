@@ -58,7 +58,7 @@ def ask_endpoint(
             f"{space.url}/api/v1/endpoints/{space.endpoint}/preview",
             json={
                 "messages": question,
-                "limit": conf.retrieval_top_k,
+                "limit": conf.chunks_asked(),
                 "similarity_threshold": conf.similarity_threshold,
                 "max_tokens": (
                     conf.endpoint_max_tokens if max_tokens is None else max_tokens
@@ -175,6 +175,15 @@ def headed(header: str, text: str) -> str:
     return f"{header}\n{text}" if header else text
 
 
+def from_source(doc: dict[str, Any], pair: QaPair) -> bool:
+    """Whether a found chunk belongs to the document the question grew from."""
+    meta = doc.get("metadata") or {}
+    return bool(
+        meta.get("doc_id") == pair.doc_id
+        or (pair.file_name and meta.get("file_name") == pair.file_name)
+    )
+
+
 def check_retrieval(
     documents: list[dict[str, Any]], pair: QaPair, *, max_chars: int = 2000
 ) -> dict[str, Any]:
@@ -193,10 +202,7 @@ def check_retrieval(
     """
     rank = 0
     for position, doc in enumerate(documents, start=1):
-        meta = doc.get("metadata") or {}
-        if meta.get("doc_id") == pair.doc_id or (
-            pair.file_name and meta.get("file_name") == pair.file_name
-        ):
+        if from_source(doc, pair):
             rank = position
             break
 

@@ -16,13 +16,14 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
-from syft_benchmark.config import Settings, check_model_host
+from syft_benchmark.config import ExaContent, Settings, check_model_host
 from syft_benchmark.llm import cost
 from syft_benchmark.llm.errors import (
     BUSY_RETRIES,
@@ -44,7 +45,7 @@ FUNCTION_TOOL: dict[str, Any] = {
         "name": TOOL_NAME,
         "description": (
             "Search the web. Returns the top results, each with its title, URL, "
-            "publication date when known, and page text."
+            "publication date when known, and excerpts of the page text."
         ),
         "parameters": {
             "type": "object",
@@ -85,6 +86,8 @@ QUERY_MAX = 2000
 TIMEOUT = 60.0
 # Network failures and busy replies waited out per search.
 RETRIES = 3
+# Between two highlights of one page, as OpenRouter's Exa search joins them.
+HIGHLIGHTS_JOIN = " [...] "
 
 # Exa's answers that no retry cures: the key, or the money behind it.
 _FATAL_STATUS = frozenset({401, 402, 403})
@@ -97,6 +100,11 @@ class ExaError(LLMError):
 
 class ExaFatalError(LLMFatalError):
     """Exa refused the key (bad key, no credit): every search would fail."""
+
+
+class CorpusSearchError(LLMError):
+    """The endpoint search behind the search tool failed: the call fails as a
+    technical error, never answered from Exa alone."""
 
 
 # How long a refused key keeps Exa out of the process's calls: they go
@@ -135,34 +143,100 @@ def _clean(value: Any) -> str:
     return str(value or "").replace("\x00", "").strip()
 
 
+# Where a result of the search tool came from (context source "search_tool"):
+# kept with the page, never shown to the model.
+ORIGIN_CORPUS = "corpus"
+ORIGIN_WEB = "web"
+
+
 @dataclass
 class Page:
-    """One search result as the model was shown it and as it is kept."""
+    """One search result as the model was shown it and as it is kept.
+
+    ``text`` is exactly what the model read of the page: its highlights joined
+    by ``HIGHLIGHTS_JOIN``, or the head of its text (``exa_content``); for an
+    endpoint fragment, its text cut to ``fragment_max_chars``. ``origin`` and
+    ``chunk_id`` are set by the search tool only and are not shown.
+    """
 
     url: str
     title: str
     published_date: str
     text: str
+    origin: str = ""
+    chunk_id: str = ""
 
     def as_dict(self) -> dict[str, str]:
-        return {
+        out = {
             "url": self.url,
             "title": self.title,
             "published_date": self.published_date,
             "text": self.text,
         }
+        if self.origin:
+            out["origin"] = self.origin
+        if self.chunk_id:
+            out["chunk_id"] = self.chunk_id
+        return out
 
 
 @dataclass
 class Found:
-    """One search: the query, the pages, and what Exa charged (None — not said)."""
+    """One search: the query, the pages, and what Exa charged (None — not said).
+
+    ``retrieval`` is the search tool's record of the endpoint search behind
+    it (ranks, the fragments shown); None — no endpoint search.
+    """
 
     query: str
     pages: list[Page] = field(default_factory=list)
     cost_usd: float | None = None
+    retrieval: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"query": self.query, "results": [p.as_dict() for p in self.pages]}
+        out: dict[str, Any] = {
+            "query": self.query,
+            "results": [p.as_dict() for p in self.pages],
+        }
+        if self.retrieval is not None:
+            out["retrieval"] = self.retrieval
+        return out
+
+
+@dataclass(frozen=True)
+class CorpusFound:
+    """What the endpoint found for one query of the search tool.
+
+    Attributes:
+        pages: Every fragment found, in the endpoint's order, as pages with
+            ``origin`` corpus and a ``chunk_id`` (the dedupe key)
+        record: Kept with the search, never shown (ranks of the source chunk)
+    """
+
+    pages: list[Page]
+    record: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SearchTool:
+    """The context source "search_tool": what one web_search call returns.
+
+    ``web_take`` Exa results per search in both arms. With ``corpus`` (arm C)
+    the endpoint is searched with the model's query first and up to
+    ``corpus_take`` fragments not shown earlier in the same answer lead, on top
+    of the Exa results: the arms differ only by the fragments. Nothing marks a
+    result's origin to the model. Exa failures are not handed to OpenRouter's
+    plugin: the corpus would be lost and arm C would silently become arm A.
+
+    Attributes:
+        web_take: Exa results per search (``web_search_max_results``)
+        corpus: The endpoint search, query in; None — Exa alone (arm A)
+        corpus_take: Fragments per search at most (``context_docs``)
+    """
+
+    web_take: int
+    corpus: Callable[[str], CorpusFound] | None = None
+    corpus_take: int = 0
 
 
 def _cost_of(data: dict[str, Any]) -> float | None:
@@ -175,7 +249,17 @@ def _cost_of(data: dict[str, Any]) -> float | None:
         return None
 
 
-def _pages_of(data: dict[str, Any], limit: int) -> list[Page]:
+def _highlights_of(item: dict[str, Any]) -> str:
+    """The highlights of one result, joined; "" — Exa returned none."""
+    raw = item.get("highlights")
+    if not isinstance(raw, list):
+        return ""
+    return HIGHLIGHTS_JOIN.join(t for t in (_clean(h) for h in raw) if t)
+
+
+def _pages_of(data: dict[str, Any], content: ExaContent, limit: int) -> list[Page]:
+    """The results as shown to the model. A page without highlights is shown
+    by its title, URL and date alone: no page text is asked for with them."""
     pages: list[Page] = []
     for item in data.get("results") or []:
         if not isinstance(item, dict):
@@ -190,19 +274,31 @@ def _pages_of(data: dict[str, Any], limit: int) -> list[Page]:
                 published_date=_clean(item.get("publishedDate")),
                 # Exa keeps to maxCharacters; cut again so what is kept never
                 # exceeds what the setting says.
-                text=_clean(item.get("text"))[:limit],
+                text=(
+                    _highlights_of(item)
+                    if content is ExaContent.HIGHLIGHTS
+                    else _clean(item.get("text"))
+                )[:limit],
             )
         )
     return pages
 
 
-def search(query: str, conf: Settings, excluded: list[str] | None = None) -> Found:
+def search(
+    query: str,
+    conf: Settings,
+    excluded: list[str] | None = None,
+    *,
+    num_results: int | None = None,
+) -> Found:
     """One Exa search.
 
     Args:
         query: What to search for; cut to ``QUERY_MAX`` characters
-        conf: The settings: key, address, result count, text cap, perimeter
+        conf: The settings: key, address, result count, what of each page
+            and how much (``exa_content``), perimeter
         excluded: Domains Exa leaves out (``excludeDomains``)
+        num_results: Results to ask for; None — ``web_search_max_results``
 
     Returns:
         The query, the pages found and Exa's charge
@@ -215,11 +311,19 @@ def search(query: str, conf: Settings, excluded: list[str] | None = None) -> Fou
     check_exa(conf)
     url = f"{conf.exa_url.rstrip('/')}/search"
     query = _clean(query)[:QUERY_MAX]
+    content, limit = _content_of(conf)
+    contents: dict[str, Any] = (
+        {"highlights": {"query": query, "maxCharacters": limit}}
+        if content is ExaContent.HIGHLIGHTS
+        else {"text": {"maxCharacters": limit}}
+    )
     body: dict[str, Any] = {
         "query": query,
         "type": "auto",
-        "numResults": conf.web_search_max_results,
-        "contents": {"text": {"maxCharacters": conf.exa_max_characters}},
+        "numResults": (
+            conf.web_search_max_results if num_results is None else num_results
+        ),
+        "contents": contents,
     }
     if excluded:
         body["excludeDomains"] = list(excluded)
@@ -242,7 +346,7 @@ def search(query: str, conf: Settings, excluded: list[str] | None = None) -> Fou
                     ) from None
                 return Found(
                     query=query,
-                    pages=_pages_of(data, conf.exa_max_characters),
+                    pages=_pages_of(data, content, limit),
                     cost_usd=_cost_of(data),
                 )
             try:
@@ -262,6 +366,14 @@ def search(query: str, conf: Settings, excluded: list[str] | None = None) -> Fou
             break
         time.sleep(backoff_delay(min(attempt, BUSY_RETRIES), retry_after))
     raise ExaError(f"Exa search failed after {RETRIES + 1} attempts -> {last}")
+
+
+def _content_of(conf: Settings) -> tuple[ExaContent, int]:
+    """What of each page is asked for, and its cap in characters."""
+    content = ExaContent(conf.exa_content)
+    if content is ExaContent.HIGHLIGHTS:
+        return content, conf.exa_highlights_max_characters
+    return content, conf.exa_max_characters
 
 
 def check_exa(conf: Settings) -> None:
@@ -285,7 +397,10 @@ def _results_text(found: Found) -> str:
         return "No results found."
     blocks = []
     for number, page in enumerate(found.pages, 1):
-        lines = [f"[{number}] {page.title or page.url}", f"URL: {page.url}"]
+        # Only an endpoint fragment can lack a URL; none is invented for it.
+        lines = [f"[{number}] {page.title or page.url}".rstrip()]
+        if page.url:
+            lines.append(f"URL: {page.url}")
         if page.published_date:
             lines.append(f"Published: {page.published_date}")
         if page.text:
@@ -355,8 +470,13 @@ class ExaSearch:
         role: str | None,
         skipped: int = 0,
         query: str = "",
+        tool: SearchTool | None = None,
     ) -> None:
         self.conf = conf
+        # The search tool's merge; None — Exa alone, web_search_max_results.
+        self.tool = tool
+        # Fragments shown earlier in this answer, never shown again.
+        self.shown_chunks: set[str] = set()
         self.base = [dict(m) for m in messages]
         # What prompt mode searches for; "" — the last user message.
         self.query = query.strip()
@@ -398,13 +518,48 @@ class ExaSearch:
         return self.searches >= self.cap or self.tool_turns >= self.cap
 
     def _search(self, query: str) -> Found:
-        found = search(query, self.conf, self.excluded)
+        found = (
+            search(query, self.conf, self.excluded)
+            if self.tool is None
+            else self._merged(query, self.tool)
+        )
         self.searches += 1
         self.found.append(found)
         cost.charge_exa(found.cost_usd, cost.role_of(self.role))
         if found.cost_usd is not None:
             self.cost_usd = (self.cost_usd or 0.0) + found.cost_usd
         return found
+
+    def _merged(self, query: str, tool: SearchTool) -> Found:
+        """One search of the search tool: endpoint fragments first, then
+        ``tool.web_take`` Exa results.
+
+        Raises:
+            CorpusSearchError: the endpoint search failed
+            ExaError, ExaFatalError: the Exa search failed
+        """
+        corpus: list[Page] = []
+        record: dict[str, Any] | None = None
+        if tool.corpus is not None:
+            found = tool.corpus(query)
+            for page in found.pages:
+                if len(corpus) >= tool.corpus_take:
+                    break
+                if page.chunk_id in self.shown_chunks:
+                    continue
+                corpus.append(page)
+            self.shown_chunks.update(page.chunk_id for page in corpus)
+            record = {**found.record, "shown": [page.chunk_id for page in corpus]}
+        web = search(query, self.conf, self.excluded, num_results=tool.web_take)
+        pages = web.pages[: tool.web_take]
+        for page in pages:
+            page.origin = ORIGIN_WEB
+        return Found(
+            query=web.query,
+            pages=[*corpus, *pages],
+            cost_usd=web.cost_usd,
+            retrieval=record,
+        )
 
     def start(self) -> None:
         """What the first request needs: in prompt mode, the search."""
@@ -525,7 +680,7 @@ class ExaSearch:
         seen: set[str] = set()
         for found in self.found:
             for page in found.pages:
-                if page.url in seen:
+                if not page.url or page.url in seen:
                     continue
                 seen.add(page.url)
                 out.append({"url": page.url, "title": page.title})

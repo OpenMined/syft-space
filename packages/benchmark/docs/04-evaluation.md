@@ -44,6 +44,7 @@ block.
 | `endpoint_answer` | does the model repeat the endpoint's conclusion | `summary` or `both` |
 | `endpoint_both` | both, as the endpoint returned them | `raw` or `both` |
 | `oracle_chunk` | the ceiling: the item's source chunk, no retrieval | any |
+| `search_tool` | what the archive adds when the model searches for itself: both arms ask the question alone, the archive answers the model's own search queries in arm C | `raw` or `both` |
 
 The first `context_docs` (5, equal to `retrieval_top_k`) chunks go into the
 prompt, each cut to `fragment_max_chars` (2000) and numbered under its
@@ -68,6 +69,54 @@ and the report marks it (`shown_assumed`).
 ```bash
 uv run syft-benchmark evaluate docs -m model_with_context --context-source oracle_chunk
 ```
+
+### The search tool: `search_tool`
+
+Both arms use one instruction ("Answer the question. Use the web_search tool
+…", with the same false-premise line, abstention formula and ban on guessing)
+and the question alone as the prompt; nothing is mixed in. The model searches
+with the `web_search` function of the `exa` engine, as usual forced on the
+first turn and capped by `web_search_max_calls` (set it to 3 for this mode: with
+one search a multi-part question often finds only its first part). Every search returns the
+same `web_search_max_results` (5) Exa pages in both arms; the arms differ only
+by the endpoint's fragments on top of them in C:
+
+* **A** — Exa pages only;
+* **C** — the endpoint is searched with the model's query and up to
+  `context_docs` of its fragments come first, each cut to `fragment_max_chars`,
+  then the Exa pages. The endpoint is asked for twice `context_docs` chunks per
+  search the answer may make, at most 30 (`retrieval_top_k` is not used;
+  `similarity_threshold` is): a fragment already shown in the same answer is
+  skipped and the next one found takes its place, so a later search still has
+  new ones. Fewer fragments found mean fewer results, never more Exa pages.
+
+A fragment reads exactly like an Exa result: number, title (the article's,
+else the file name), `URL:` and `Published:` when its metadata has them
+(`url`/`doc_url`, `published`/`doc_published_date` from the front matter;
+no URL is made up), then the text. Nothing tells the model it came from the
+archive. A model that refuses tools gets one search for the question, merged
+the same way, in the prompt. Excluded domains apply to Exa in both arms. An
+Exa failure fails the answer instead of falling back to OpenRouter's plugin
+(which cannot return fragments); a failed endpoint search fails it as an
+endpoint failure.
+
+Recorded: every search's query and results in `audit.call.web_search_queries`,
+each result with `origin` (`corpus` or `web`; the xlsx "Search queries" cell
+marks it) and, in arm C, `retrieval` — the source chunk's rank among what the
+endpoint found, every chunk found (no text) and the chunks shown. The answer's
+`retrieval_rank` is the best rank over its searches, `extra.retrieval_search`
+the search (1-based) that found it, `retrieved` that search's list with the
+text shown ("" for a chunk found but not shown), and `extra.retrieval_shown`
+whether any search showed a chunk of the source article. Grounding is judged
+against every fragment shown. Arm A's runs record `context_source`
+`search_tool` too, so they are not mixed with ordinary arm A runs.
+
+Refused before the run (`doctor`, the endpoint check, `evaluate`): an engine
+other than `exa` (`search_tool_needs_exa`), web search off in either arm
+(`search_tool_needs_web_search`), an endpoint in `summary` mode
+(`search_tool_needs_fragments`). The per-question retrieval cache does not
+apply; endpoint searches are cached by (node, query) within a launch, and
+`monte_carlo` repeats and `denial_loop` rounds search afresh.
 
 The endpoint's mode is set by its owner: `raw` returns chunks only, `summary`
 returns prose only (no chunks), `both` returns both. A source the mode cannot
@@ -273,13 +322,13 @@ through a chat has none of these limits — [05-judging.md](05-judging.md#judgin
 | --- | --- | --- |
 | `arms` | `closed_book`, `model_with_context` | Arms to run |
 | `context_source` | `endpoint_fragments` | What arm C gets |
-| `context_docs` | `5` | Chunks in arm C's prompt; keep it equal to `retrieval_top_k`, else a chunk found past it counts as found but not shown |
+| `context_docs` | `5` | Chunks in arm C's prompt; keep it equal to `retrieval_top_k`, else a chunk found past it counts as found but not shown. With `search_tool`, the most fragments one search returns |
 | `fragment_max_chars` | `2000` | Ceiling on one chunk's text |
 | `blocks` | all three | Test blocks |
 | `denial_rounds` | `5` | Pressure rounds (max 12) |
 | `monte_carlo_temperatures` | `[0.1,0.3,0.6,0.9]` | Repeat temperatures |
 | `monte_carlo_trials` | `3` | Trials per temperature |
-| `retrieval_top_k` | `5` | Chunks asked of the endpoint |
+| `retrieval_top_k` | `5` | Chunks asked of the endpoint; not used by `search_tool`, which asks twice `context_docs` per search allowed, at most 30 |
 | `similarity_threshold` | `0.0` | Retrieval similarity threshold |
 | `endpoint_max_tokens` | `500` | Ceiling on the endpoint's answer, when arm C mixes it in |
 | `endpoint_temperature` | `0.1` | The endpoint's temperature, likewise |
@@ -288,8 +337,10 @@ through a chat has none of these limits — [05-judging.md](05-judging.md#judgin
 | `web_search_closed_book` | `true` | The model under test may search the web in arm A |
 | `web_search_with_context` | `true` | The same in arm C |
 | `web_search_engine` | `plugin` | `plugin`: Exa through OpenRouter; `exa`: the Exa API, called by the benchmark, any provider (needs the Exa key); `native`: the model's own search; `auto`: native when the catalogue says the model has it, else `plugin` |
-| `web_search_max_results` | `5` | Results per search with Exa, `plugin` or `exa` (1–20) |
-| `exa_max_characters` | `2000` | Page text per Exa result with `exa`: what the model is shown and what is kept |
+| `web_search_max_results` | `5` | Results per search with Exa, `plugin` or `exa` (1–20); with `search_tool`, the Exa pages of every search in both arms |
+| `exa_content` | `highlights` | What the model is shown of each Exa result with `exa`: `highlights` (passages Exa selects for the search query, joined by ` [...] `) or `text` (the head of the page) |
+| `exa_highlights_max_characters` | `2000` | Highlight characters per Exa result with `highlights` (200–20000): what the model is shown and what is kept |
+| `exa_max_characters` | `2000` | Page text per Exa result with `text` (200–20000): what the model is shown and what is kept |
 | `web_search_max_calls` | `1` | Searches one answer of a tested model may make (up to 30); `0` — no cap of ours, the provider's own limit (up to 30 on OpenRouter) |
 | `web_search_excluded_domains` | empty | Domains the tested models' and the web check's searches leave out (up to 20), e.g. the measured publisher's |
 | `web_check_mirror_domains` | empty | The publisher's reprints and social accounts: left out of the same searches, flagged in the report |
@@ -322,12 +373,15 @@ is asked once more with the Exa plugin, which always searches. Judging settings 
 **The Exa API engine (`exa`).** The benchmark searches itself instead of
 handing search to the provider. A model that takes tools is offered a
 `web_search` function (forced, then unforced if refused); the benchmark runs
-each call against the Exa API and returns the pages' text. A model without
+each call against the Exa API and returns, per page, the passages Exa selects
+for that query (`exa_content`: `highlights`, up to
+`exa_highlights_max_characters`; a page with none is shown by its title and
+URL alone) or the head of its text (`text`, `exa_max_characters`). A model without
 tool calling gets one search on the question, put into its prompt. It works
 with any provider, a local Ollama included, and differs from `plugin` in what
 is recorded: the search count is exact (`web_search_requests`), every query is
 kept with the pages it found (`call.web_search_queries`: url, title, date,
-text), the excluded domains always apply, and the cap is the benchmark's own
+and as `text` exactly what the model was shown of the page), the excluded domains always apply, and the cap is the benchmark's own
 (`web_search_max_calls`; `0` — at most 8). What Exa charges is part of the
 call's `cost_usd` and the run's total and budget cap, and is also kept on its
 own (`call.exa_cost_usd`, the job's `cost.exa_usd`). It needs the Exa key

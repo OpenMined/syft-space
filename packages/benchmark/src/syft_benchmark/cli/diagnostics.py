@@ -305,7 +305,7 @@ def doctor() -> None:
             continue
         typer.echo(f"[ok]   {target.key}: the endpoint is in {mode} mode")
         for arm in node_conf.arms:
-            blocker = arm_blocker(arm, mode, node_conf.context_source)
+            blocker = arm_blocker(arm, mode, node_conf.context_source, node_conf)
             if blocker:
                 typer.secho(
                     f"[no]   {target.key} / arm {ARM_LETTER.get(arm.value, '?')} "
@@ -339,7 +339,7 @@ def generators() -> None:
     typer.echo(f"arm C context         {settings.context_source.value}")
     typer.echo(f"chunks in the prompt  {settings.context_docs}")
     typer.echo(
-        f"retrieval             top-{settings.retrieval_top_k}, "
+        f"retrieval             top-{settings.chunks_asked()}, "
         f"threshold {settings.similarity_threshold}"
     )
     typer.echo(f"methodology profile   {settings.methodology_profile}")

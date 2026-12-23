@@ -238,8 +238,10 @@ flowchart TB
   `ceil(questions_per_1000_chars × length / 1000)` questions written from one
   article in a run (4 per 1000 characters), held between
   `min_questions_per_article` (8) and `max_questions_per_article` (40); all
-  generators and top-up rounds together. A unit in flight holds its share;
-  what it does not write (a failed call, dropped drafts) is given back. The
+  generators and top-up rounds together. A question rejected as written
+  (quality, entity, repeat or language check) counts: it is stored. A unit in
+  flight holds its share; what it does not store (a failed call, an unparsed
+  reply, drafts over a kind's budget or duplicates) is given back. The
   length is the article's chunks
   together. Each generator's budget is also held to `ceil(sum of the
   articles' caps / generators)`, so a run with few or short articles writes
@@ -572,7 +574,8 @@ On when `filter_model` is set. Each pair that passed the archive check is put
 to that model as a bare question (no passage), with web search where its
 provider supports it, otherwise from its own training. The search is
 `web_check_engine` (Exa by default, whatever the tested models use; with
-`exa` any provider searches, a local one included), up to
+`exa` any provider searches, a local one included, and is shown what
+`exa_content` says, as the tested models are), up to
 `web_check_max_calls` searches; the prompt asks to search in the question's
 language first (named when the passage's language is detected) and to retry
 with other words. The answer is graded the way the main run grades that kind

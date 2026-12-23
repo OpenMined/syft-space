@@ -86,6 +86,7 @@
 
     <template #advanced>
       <SettingRow
+        v-if="form.contextSource !== SEARCH_TOOL"
         label="Excerpts the search returns"
         help="How many passages your archive search finds for each question."
         for-id="bm-topk"
@@ -98,6 +99,18 @@
         for-id="bm-ctx-docs"
       >
         <NumberInput id="bm-ctx-docs" v-model="form.contextDocs" :min="1" :max="20" />
+      </SettingRow>
+      <SettingRow
+        label="How the model gets your excerpts"
+        help="Sent with the question, or returned by the model’s own web searches."
+        tip="Returned by web search: in both modes the model gets only the question and searches the web. With your data, each search returns your archive’s excerpts for the model’s query first, then web pages, all looking alike. Needs the Exa API (direct) engine and web search on in both modes; set 3 searches per answer."
+        for-id="bm-context-source"
+      >
+        <ChoiceSelect
+          id="bm-context-source"
+          v-model="form.contextSource"
+          :choices="CONTEXT_SOURCES"
+        />
       </SettingRow>
       <SettingRow label="Longest excerpt" unit="characters" for-id="bm-fragment">
         <NumberInput
@@ -164,7 +177,12 @@
       >
         <ChoiceSelect id="bm-web-engine" v-model="form.webEngine" :choices="engines" />
       </SettingRow>
-      <SettingRow label="Results per search" help="For Exa search only." for-id="bm-web-results">
+      <SettingRow
+        label="Results per search"
+        help="For Exa search only."
+        tip="With excerpts returned by web search, both modes get this many web pages per search; with your data, your archive’s excerpts come on top of them."
+        for-id="bm-web-results"
+      >
         <NumberInput id="bm-web-results" v-model="form.webMaxResults" :min="1" :max="20" />
       </SettingRow>
       <SettingRow
@@ -220,6 +238,8 @@ import SetupStep from './SetupStep.vue'
 import { asList } from './models'
 import type { BenchmarkCapabilities } from '@/api/types'
 import {
+  CONTEXT_SOURCES,
+  SEARCH_TOOL,
   WEB_ENGINES,
   WEB_SEARCHES_MAX,
   engineChoices,

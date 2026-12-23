@@ -118,7 +118,7 @@ def check(
         out.endpoint = True
         out.response_type = mode
         for arm in conf.arms:
-            code = blocker_code(arm, mode, conf.context_source)
+            code = blocker_code(arm, mode, conf.context_source, conf)
             if code:
                 out.blocked_arms[ARM_LETTER.get(arm.value, arm.value)] = code
     elif not out.problems:
